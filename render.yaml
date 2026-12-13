@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: neurodent-api
+    runtime: python
+    plan: free
+    region: oregon
+    branch: main
+    buildCommand: python -m pip install --no-cache-dir -r deployment/requirements-web.txt
+    startCommand: python -m uvicorn backend.main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.11"
+      - key: PRODUCTION
+        value: "1"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: neurodent-db
+          property: connectionString
+      - key: OPENBLAS_NUM_THREADS
+        value: "1"
+      - key: OMP_NUM_THREADS
+        value: "1"
+databases:
+  - name: neurodent-db
+    databaseName: neurodent
+    user: neurodent
+    region: oregon
+    plan: free
+    ipAllowList: []

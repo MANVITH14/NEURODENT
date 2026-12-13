@@ -47,8 +47,15 @@ class Artifact(Base):
     data = Column(LargeBinary)
 
 
+def database_url(url: str) -> str:
+    """Use psycopg 3 for provider URLs without an explicit driver."""
+    if url.startswith(("postgres://", "postgresql://")):
+        return "postgresql+psycopg://" + url.split("://", 1)[1]
+    return url
+
+
 engine = create_engine(
-    os.environ.get("DATABASE_URL", "sqlite:///local.db"), pool_pre_ping=True
+    database_url(os.environ.get("DATABASE_URL", "sqlite:///local.db")), pool_pre_ping=True
 )
 Session = sessionmaker(engine, expire_on_commit=False)
 

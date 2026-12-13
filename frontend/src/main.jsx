@@ -43,6 +43,10 @@ async function api(path, data, method) {
     body: multipart ? data : JSON.stringify(data),
   });
   if (r.status === 401 && path !== "login" && path !== "me") location.reload();
+  if (!r.headers.get("content-type")?.includes("application/json")) {
+    if (r.status === 413) throw Error("Upload exceeds the hosting provider’s limit.");
+    throw Error("The API is unavailable. Wait a minute and try again.");
+  }
   let json = await r.json();
   if (!r.ok)
     throw Error(

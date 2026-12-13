@@ -43,6 +43,7 @@ Interactive OpenAPI is at /docs and the specification is at /openapi.json. Send 
 |---|---|
 | POST /api/register | name, email, password of 10 to 256 characters. Creates account and session. |
 | POST /api/login | email, password and optional remember boolean |
+| GET /api/health | Public database readiness check. Returns 503 if unavailable. |
 | GET /api/me | Account display name, labels and active model version |
 | POST /api/logout | Revokes account sessions |
 | GET /api/studies | Owned study records including current results |

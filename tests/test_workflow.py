@@ -108,3 +108,34 @@ def test_real_pair(client):
     client.cookies.set("session", owner)
     assert client.delete(url).status_code == 200
     assert client.get(url + "/original").status_code == 404
+
+
+def test_proxy_session(client):
+    headers = {"origin": "https://research.vercel.app", "sec-fetch-site": "same-origin"}
+    client.headers.update(headers)
+    health = client.get("/api/health")
+    assert health.json() == {"status": "ok"}
+    assert health.headers["cache-control"] == "no-store"
+    credentials = account(client)
+    assert client.post("/api/logout").is_success
+    login = client.post("/api/login", json=credentials)
+    assert login.is_success
+    cookie = login.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=lax" in cookie and "domain=" not in cookie
+    if os.environ.get("PRODUCTION") == "1":
+        assert "secure" in cookie
+    assert client.get("/api/me").is_success
+    assert (
+        client.post("/api/logout", headers={"sec-fetch-site": "cross-site"}).status_code
+        == 403
+    )
+
+
+def test_provider_url():
+    from backend.database import database_url
+
+    for scheme in ("postgres", "postgresql", "postgresql+psycopg"):
+        assert database_url(scheme + "://db/nd?sslmode=require") == (
+            "postgresql+psycopg://db/nd?sslmode=require"
+        )
+    assert database_url("sqlite:///local.db") == "sqlite:///local.db"

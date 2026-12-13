@@ -29,6 +29,7 @@ Visit http://localhost:3000. Create an account with a unique password. Use only 
 
 ## Guides
 
+- [Deploy the demo on Vercel and Render](docs/vercel-render.md)
 - [Dataset preparation, annotation and Drive findings](docs/data.md)
 - [Training, testing and export](docs/research.md)
 - [Viewer, inference, reports and API](docs/application.md)

@@ -17,3 +17,6 @@ frontend/dist/
 **/__pycache__
 **/*.db
 **/.env*
+!deployment/
+deployment/*
+!deployment/requirements-base.txt

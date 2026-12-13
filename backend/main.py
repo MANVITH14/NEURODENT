@@ -12,7 +12,8 @@ from argon2.exceptions import VerifyMismatchError
 from fastapi import FastAPI, Depends, HTTPException, Request, Response, Form, UploadFile
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, EmailStr
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from backend.database import Base, engine, database, User, Study, Artifact
 from utils.image import decode, png, CFG
 from utils.geometry import describe
@@ -68,6 +69,15 @@ async def protect(req: Request, call_next):
     if req.url.path.startswith("/api/"):
         r.headers["Cache-Control"] = "no-store"
     return r
+
+
+@app.get("/api/health")
+def health(db=Depends(database)):
+    try:
+        db.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        raise HTTPException(503, "Database unavailable") from None
+    return {"status": "ok"}
 
 
 class Account(BaseModel):
