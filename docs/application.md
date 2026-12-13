@@ -10,13 +10,16 @@ Choose the overlay, segmentation mask, skeleton, landmark, path or original laye
 
 ## AI review
 
-Both compatible weight files must exist when the server starts. Run AI analysis to apply the models to the stored image. Class confidence, keypoint visibility scores and mean foreground probability are model outputs with no guaranteed calibration. A missing checkpoint disables automatic analysis. Empty, excessively fragmented or unmeasurable masks return an error. The app makes no patient-specific treatment recommendations.
+The [built-in model](region-model.md) runs without external checkpoints. An optional trained canal.pt overrides it, with optional landmarks.pt for automatic points. Run AI analysis to apply the models to the stored image. Class confidence, keypoint visibility scores and mean foreground probability are model outputs with no guaranteed calibration. If no canal model is available the server disables automatic analysis. Empty, excessively fragmented or unmeasurable masks return an error. The app makes no patient-specific treatment recommendations.
 
 ~~~mermaid
 flowchart TD
   A[Grayscale OPG] --> B[Configured preprocessing]
-  B --> C[YOLO11 pose]
-  B --> D[Attention U-Net]
+  B --> C[Optional YOLO11 pose]
+  A --> R[Bundled region network]
+  R --> T[Image-based canal trace]
+  T --> G
+  B --> D[Optional Attention U-Net]
   D --> E[Resize probabilities and threshold]
   E --> F[Morphological closing]
   F --> G[Skeleton and connected components]
@@ -31,7 +34,7 @@ flowchart TD
 
 ## Geometry conventions
 
-Automatic masks use a configurable closing radius. This can connect short gaps or introduce spurious connections. Manual masks skip closing. Separate components are never forcibly joined across missing anatomy. The graph uses weighted eight-neighbor edges with redundant diagonals suppressed. Junction clusters represent branch points. Tiny fragments under four nodes and components without a four-node main path are excluded from length. Mask area includes all foreground.
+Attention U-Net masks use a configurable closing radius. This can connect short gaps or introduce spurious connections. Manual masks skip closing. Separate components are never forcibly joined across missing anatomy. The graph uses weighted eight-neighbor edges with redundant diagonals suppressed. Junction clusters represent branch points. Tiny fragments under four nodes and components without a four-node main path are excluded from length. Mask area includes all foreground.
 
 Total length includes branch edges. Displayed path length follows the smoothed approximate diameter of each component found by two farthest-node sweeps. Curvature uses spline derivatives, effective radius is reciprocal mean absolute curvature, tortuosity is arc length divided by chord, and orientation is the endpoint angle in image coordinates. A cubic Bézier approximation is exported separately. Width samples are twice the distance to background along the original skeleton trunk. Landmark distances are minimum sampled distances to the smoothed trunk. Review smoothing for deviations outside the mask. The bilateral ratio is shorter over longer length only when two components lie on opposite image halves. Image left does not establish patient left. All dimensions are in projected pixels.
 
@@ -43,13 +46,14 @@ Interactive OpenAPI is at /docs and the specification is at /openapi.json. Send 
 |---|---|
 | POST /api/register | name, email, password of 10 to 256 characters. Creates account and session. |
 | POST /api/login | email, password and optional remember boolean |
+| GET /api/model | Active model version, readiness and landmark capability |
 | GET /api/health | Public database readiness check. Returns 503 if unavailable. |
 | GET /api/me | Account display name, labels and active model version |
 | POST /api/logout | Revokes account sessions |
 | GET /api/studies | Owned study records including current results |
 | POST /api/studies | Multipart code and file. Limit 25 MiB, 18 megapixels and one frame. |
 | POST /api/studies/{sid}/analyze | Empty JSON object invokes models. For manual analysis send polygons as arrays of x,y pairs and marks as objects with name and xy. |
-| GET /api/studies/{sid}/{name} | original, annotated, overlay, mask, skeleton, path, landmarks, pdf, csv, json or manual annotation |
+| GET /api/studies/{sid}/{name} | original, annotated, overlay, mask, skeleton, path, regions when available, landmarks, pdf, csv, json or manual annotation |
 | DELETE /api/studies/{sid} | Delete owned study and associated artifacts |
 
 Errors include 401 for expired sessions, 404 for missing or unowned studies, 409 for a busy analyzer, 413 for oversized files, 422 for invalid inputs, 429 for rate limiting and 503 for missing weights.

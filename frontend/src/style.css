@@ -427,3 +427,56 @@ section select {
     gap: 9px;
   }
 }
+.result-panel {
+  scroll-margin-top: 16px;
+  margin-top: 26px;
+}
+.result-panel button {
+  text-transform: capitalize;
+  border-radius: 6px;
+  padding: 5px 7px;
+  background: var(--bg);
+}
+.result-panel button[aria-pressed="true"] {
+  background: #205cf3;
+  color: white;
+}
+.result-panel small {
+  color: var(--muted);
+}
+.research-note {
+  padding: 10px 14px;
+  border-left: 3px solid #d89120;
+  background: #e6a82d12;
+}
+.totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  gap: 10px;
+  margin: 18px 0;
+}
+.totals span {
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--bg);
+  border-radius: 10px;
+  padding: 12px;
+}
+.totals strong {
+  font-size: 16px;
+  display: block;
+  color: var(--blue);
+  margin-top: 4px;
+}
+.desk [role="alert"] {
+  padding: 15px;
+  background: var(--card);
+  border: 1px solid currentColor;
+  border-radius: 10px;
+}
+.stage {
+  min-height: min(330px, 56vw);
+}
+.desk summary {
+  overflow-wrap: anywhere;
+}

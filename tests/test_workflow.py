@@ -139,3 +139,37 @@ def test_provider_url():
             "postgresql+psycopg://db/nd?sslmode=require"
         )
     assert database_url("sqlite:///local.db") == "sqlite:///local.db"
+
+
+def test_canal_analysis(client):
+    info = client.get("/api/model").json()
+    assert info["ready"] and info["version"]
+    if not os.getenv("PAIR"):
+        pytest.skip("Set PAIR to the reviewed panoramic test image")
+    image = Path(os.environ["PAIR"])
+    account(client)
+    study = client.post(
+        "/api/studies",
+        files={"file": (image.name, image.read_bytes())},
+        data={"code": image.stem},
+    ).json()
+    url = "/api/studies/" + study["id"]
+    response = client.post(url + "/analyze", json={})
+    assert response.status_code == 200, response.text
+    result = response.json()["result"]
+    assert result["total_graph_length_px"] > 0
+    assert result["area_px"] > 0
+    if info["version"].startswith("OPG-region"):
+        assert result["experimental"] and result["warning"]
+        assert 1 <= len(result["regions"]) <= 2
+        assert client.get(url + "/regions").status_code == 200
+    assert client.get(url + "/pdf").content.startswith(b"%PDF")
+    assert client.get(url + "/json").json()["paths"] == result["paths"]
+    assert client.get(url + "/csv").status_code == 200
+    for layer in ["annotated", "mask", "skeleton", "path", "overlay"]:
+        decoded = cv2.imdecode(
+            np.frombuffer(client.get(url + "/" + layer).content, np.uint8),
+            cv2.IMREAD_UNCHANGED,
+        )
+        assert decoded.shape[:2] == (study["h"], study["w"]) and decoded.any()
+    assert client.delete(url).is_success

@@ -20,3 +20,7 @@ frontend/dist/
 !deployment/
 deployment/*
 !deployment/requirements-base.txt
+
+!weights/
+weights/*
+!weights/region.onnx

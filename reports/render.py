@@ -33,15 +33,43 @@ def layers(im: np.ndarray, mask: np.ndarray, sk: np.ndarray, r: dict) -> dict:
     overlay[mask > 0] = (255, 130, 12, 140)
     for a in (paths, marks):
         overlay[a[:, :, 3] > 0] = a[a[:, :, 3] > 0]
-    return dict(mask=mask, skeleton=sk, path=paths, landmarks=marks, overlay=overlay)
+    result = dict(mask=mask, skeleton=sk, path=paths, landmarks=marks, overlay=overlay)
+    if r.get("regions"):
+        regions = np.zeros_like(paths)
+        for item in r["regions"]:
+            edge = np.int32(item["boundary"])
+            cv2.fillPoly(regions, [edge], (32, 180, 255, 55))
+            cv2.polylines(regions, [edge], True, (32, 180, 255, 255), max(2, w // 600))
+        result["regions"] = regions
+    return result
 
 
 def exports(im: np.ndarray, imgs: dict, r: dict, code: str, date: str) -> dict:
     csvfile = io.StringIO()
     writer = csv.writer(csvfile)
-    writer.writerow(["path", "side", "length_px", *r["paths"][0]["metrics"]])
+    writer.writerow(
+        [
+            "path",
+            "side",
+            "length_px",
+            *r["paths"][0]["metrics"],
+            "source",
+            "method",
+            "warning",
+        ]
+    )
     for i, p in enumerate(r["paths"], 1):
-        writer.writerow([i, p["side"], p["length"], *p["metrics"].values()])
+        writer.writerow(
+            [
+                i,
+                p["side"],
+                p["length"],
+                *p["metrics"].values(),
+                r["source"],
+                r.get("method", ""),
+                r.get("warning", ""),
+            ]
+        )
     stream = io.BytesIO()
     doc = Canvas(stream, pagesize=(595, 842))
 
@@ -64,20 +92,38 @@ def exports(im: np.ndarray, imgs: dict, r: dict, code: str, date: str) -> dict:
         )
 
     header("Panoramic canal analysis")
-    originals = dict(original=png(im))
+    originals = {}
     base = cv2.cvtColor(im, cv2.COLOR_GRAY2BGR)
-    for i, name in enumerate(["original", "landmarks", "mask", "path", "overlay"]):
+    for i, name in enumerate(
+        [
+            "original",
+            "regions" if r.get("regions") else "landmarks",
+            "mask",
+            "path",
+            "overlay",
+        ]
+    ):
         if name == "original":
             image = im
         elif name == "mask":
             image = imgs[name]
         else:
             layer = imgs[name]
-            alpha = layer[:, :, 3:] / 255
-            image = (base * (1 - alpha) + layer[:, :, :3] * alpha).astype("uint8")
-        data = png(image)
-        originals[name] = data
+            image = base.copy()
+            visible = layer[:, :, 3] > 0
+            alpha = layer[visible, 3:4].astype(np.float32) / 255
+            image[visible] = (
+                base[visible] * (1 - alpha) + layer[visible, :3] * alpha
+            ).astype(np.uint8)
+        if name == "overlay":
+            originals[name] = png(image)
         if i < 4:
+            scale = min(1, 1100 / im.shape[1])
+            data = png(
+                cv2.resize(
+                    image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA
+                )
+            )
             x = 38 + 264 * (i % 2)
             y = 574 - 170 * (i // 2)
             doc.drawImage(
@@ -95,7 +141,7 @@ def exports(im: np.ndarray, imgs: dict, r: dict, code: str, date: str) -> dict:
         260,
         (
             "Check fragmented or joined canals."
-            if len(r["paths"]) != 2
+            if len(r["paths"]) != 2 or r.get("possible_partial_trace")
             else "Confirm that both components represent canals."
         ),
     )
@@ -115,6 +161,22 @@ def exports(im: np.ndarray, imgs: dict, r: dict, code: str, date: str) -> dict:
         200,
         "The bony canal is a proxy for the nerve. No clinical risk category is inferred.",
     )
+    if r.get("experimental"):
+        line(
+            178,
+            "Experimental AI localization. Path and width are image-based estimates, without expert validation.",
+            9,
+            True,
+        )
+        for i, item in enumerate(r["regions"]):
+            line(
+                155 - 18 * i,
+                f"{item['side']}    Region score {item['region_score']:.2f}    Contrast support {item['contrast_support']:.0%}",
+            )
+        line(
+            104,
+            "Region scores are uncalibrated. Missing traces do not establish anatomical absence.",
+        )
     if "mean_probability" in r:
         line(
             178, f"Mean foreground probability before closing   {r['mean_probability']}"

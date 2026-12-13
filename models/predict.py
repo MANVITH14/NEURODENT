@@ -17,11 +17,13 @@ class Predictor:
         self.net = AttentionUNet()
         self.net.load_state_dict(state["model"])
         self.net.to(self.device).eval()
-        self.pose = YOLO(str(pose), task="pose")
-        if list(self.pose.names.values()) != CFG["labels"]:
+        self.pose = YOLO(str(pose), task="pose") if pose.is_file() else None
+        if self.pose is not None and list(self.pose.names.values()) != CFG["labels"]:
             raise RuntimeError("Landmark label mismatch")
         self.version = "-".join(
-            hashlib.sha256(p.read_bytes()).hexdigest()[:10] for p in [seg, pose]
+            hashlib.sha256(p.read_bytes()).hexdigest()[:10]
+            for p in [seg, pose]
+            if p.is_file()
         )
 
     @torch.inference_mode()
@@ -36,25 +38,26 @@ class Predictor:
         prob = cv2.resize(self.net(x).sigmoid()[0, 0].cpu().numpy(), im.shape[::-1])
         fg = prob >= CFG["threshold"]
         marks = []
-        result = self.pose.predict(
-            cv2.cvtColor(src, cv2.COLOR_GRAY2BGR),
-            imgsz=max(CFG["size"]),
-            device=self.device,
-            verbose=False,
-        )[0]
-        for i, box in enumerate(result.boxes):
-            point = result.keypoints.data[i, 0].tolist()
-            if len(point) > 2 and point[2] < 0.5:
-                continue
-            marks.append(
-                dict(
-                    name=result.names[int(box.cls.item())],
-                    xy=point[:2],
-                    confidence=float(box.conf.item()),
-                    keypoint_confidence=point[2] if len(point) > 2 else None,
-                    box=box.xyxy[0].tolist(),
+        if self.pose is not None:
+            result = self.pose.predict(
+                cv2.cvtColor(src, cv2.COLOR_GRAY2BGR),
+                imgsz=max(CFG["size"]),
+                device=self.device,
+                verbose=False,
+            )[0]
+            for i, box in enumerate(result.boxes):
+                point = result.keypoints.data[i, 0].tolist()
+                if len(point) > 2 and point[2] < 0.5:
+                    continue
+                marks.append(
+                    dict(
+                        name=result.names[int(box.cls.item())],
+                        xy=point[:2],
+                        confidence=float(box.conf.item()),
+                        keypoint_confidence=point[2] if len(point) > 2 else None,
+                        box=box.xyxy[0].tolist(),
+                    )
                 )
-            )
         return (
             fg.astype(np.uint8) * 255,
             marks,

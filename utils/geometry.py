@@ -2,7 +2,6 @@ import cv2
 import numpy as np
 import networkx as nx
 from scipy.interpolate import splprep, splev
-from scipy.ndimage import distance_transform_edt
 from skimage.morphology import skeletonize
 
 
@@ -33,7 +32,7 @@ def describe(mask: np.ndarray, marks: list, gap: int = 0) -> tuple:
                 g.add_edge(
                     (int(x), int(y)), (int(a), int(b)), weight=float(np.hypot(dx, dy))
                 )
-    radii = distance_transform_edt(mask)
+    radii = cv2.distanceTransform(mask, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
     paths = []
 
     def rnd(v):

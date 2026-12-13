@@ -5,7 +5,7 @@ flowchart LR
     A[React and Vite client] -->|HTTPS| B[Reverse proxy]
     B --> C[FastAPI and JWT]
     C --> D[(PostgreSQL)]
-    C --> E[CPU or CUDA PyTorch]
+    C --> E[OpenCV DNN or optional PyTorch]
     E --> F[Canal geometry]
     C -->|Manual polygons| F
     F --> G[ReportLab and PNG layers]
@@ -39,4 +39,4 @@ On networks with a private proxy CA, the Dockerfile accepts a BuildKit secret na
 
 ## Verification record
 
-The production frontend build, desktop sign-in and mobile registration layouts, browser upload and session lifecycle, isolated SQLite and PostgreSQL API workflows, real Supervisely import, rejection of unrelated labels, Attention U-Net output dimensions and YOLO11 pose initialization were checked. The API checks cover study isolation, artifact generation and deletion. No weights were trained. Full Docker image assembly was stopped for disk capacity after the frontend built and the Python dependency step began. CUDA, ONNX export, TensorRT and statistical performance on target cases remain unverified.
+The production frontend build, desktop sign-in and mobile registration layouts, browser upload and session lifecycle, isolated SQLite and PostgreSQL API workflows, real Supervisely import, rejection of unrelated labels, Attention U-Net output dimensions and YOLO11 pose initialization were checked. The API checks cover study isolation, artifact generation and deletion. See the [region model card](region-model.md) for the bundled CPU model and evaluation. Full Docker image assembly was stopped for disk capacity after the frontend built and the Python dependency step began. CUDA, ONNX export, TensorRT and statistical performance on target cases remain unverified.

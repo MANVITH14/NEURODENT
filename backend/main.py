@@ -35,11 +35,17 @@ analysis_lock = Lock()
 @asynccontextmanager
 async def lifespan(app):
     Base.metadata.create_all(engine)
+    cv2.setNumThreads(1)
     app.state.model = None
-    if Path("weights/canal.pt").is_file() and Path("weights/landmarks.pt").is_file():
+    if Path("weights/canal.pt").is_file():
         from models.predict import Predictor
 
         app.state.model = Predictor()
+    elif Path("weights/region.onnx").is_file():
+        from models.localize import RegionPredictor
+
+        app.state.model = RegionPredictor(Path("weights/region.onnx"))
+    log.info("Active canal model: %s", getattr(app.state.model, "version", "none"))
     yield
 
 
@@ -78,6 +84,15 @@ def health(db=Depends(database)):
     except SQLAlchemyError:
         raise HTTPException(503, "Database unavailable") from None
     return {"status": "ok"}
+
+
+@app.get("/api/model")
+def model_status():
+    return {
+        "version": getattr(app.state.model, "version", None),
+        "ready": app.state.model is not None,
+        "landmarks": getattr(app.state.model, "pose", None) is not None,
+    }
 
 
 class Account(BaseModel):
@@ -249,12 +264,24 @@ def analyze(data: Analysis, s=Depends(owned), db=Depends(database)):
         meta = {}
         if data.polygons is None:
             if not app.state.model:
-                raise HTTPException(503, "Both trained models are required.")
+                raise HTTPException(
+                    503, "Canal analysis is unavailable on this server."
+                )
             mask, marks, meta = app.state.model(im)
+            if data.marks:
+                if any(
+                    m.name not in CFG["labels"]
+                    or not (0 <= m.xy[0] < s.w and 0 <= m.xy[1] < s.h)
+                    for m in data.marks
+                ):
+                    raise ValueError("Invalid landmark.")
+                marks.extend(
+                    dict(name=m.name, xy=m.xy, source="manual") for m in data.marks
+                )
             s.version = app.state.model.version
             source = "AI " + s.version
             s.annotation = None
-            gap = CFG["gap"]
+            gap = 0 if meta.get("experimental") else CFG["gap"]
         else:
             mask = np.zeros_like(im)
 
@@ -274,6 +301,24 @@ def analyze(data: Analysis, s=Depends(owned), db=Depends(database)):
             gap = 0
         result, mask, sk = describe(mask, marks, gap)
         result.update(meta, source=source, closing_radius_px=gap)
+        if meta.get("experimental"):
+            lengths = [p["length"] for p in result["paths"]]
+            limited = (
+                len(lengths) != 2
+                or min(lengths) < 0.16 * s.w
+                or min(lengths) < 0.65 * max(lengths)
+            )
+            result["possible_partial_trace"] = limited
+            if limited:
+                result["length_symmetry_ratio"] = None
+            result["summary"] = (
+                "Possible partial trace. Review both sides. Lengths cover only the traced portions."
+                if limited
+                else "Estimated canal traces on both image sides. Verify the overlay before using measurements."
+            )
+            result["warning"] = (
+                "Experimental 2D canal estimate. Boundaries and widths are image-derived. The nerve itself is not visible."
+            )
         imgs = layers(im, mask, sk, result)
         files = exports(im, imgs, result, s.code, s.date)
         files.update({k: png(a) for k, a in imgs.items()})

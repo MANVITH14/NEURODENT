@@ -44,7 +44,8 @@ async function api(path, data, method) {
   });
   if (r.status === 401 && path !== "login" && path !== "me") location.reload();
   if (!r.headers.get("content-type")?.includes("application/json")) {
-    if (r.status === 413) throw Error("Upload exceeds the hosting provider’s limit.");
+    if (r.status === 413)
+      throw Error("Upload exceeds the hosting provider’s limit.");
     throw Error("The API is unavailable. Wait a minute and try again.");
   }
   let json = await r.json();
@@ -141,7 +142,7 @@ function App() {
               {
                 {
                   "Help center":
-                    "Create an account with your email and a unique password, then upload a de-identified panoramic X-ray. Review the image or outline a canal manually. Automatic analysis requires installed model weights. For account recovery, contact your local project administrator with your registered email.",
+                    "Create an account with your email and a unique password, then upload a de-identified panoramic X-ray. Review the image or outline a canal manually. Run AI analysis to estimate the bony canal. Review the regions and the traced margins against the original before measuring. For account recovery, contact your local project administrator with your registered email.",
                   Privacy:
                     "Study images, measurements, annotations and reports are stored on this server under your account until you delete the study. Upload only de-identified scans you are authorized to use. Authentication uses an HTTP-only session cookie.",
                   "Terms of use":
@@ -334,6 +335,12 @@ function Workspace({ user }) {
       .catch((e) => E(e.message))
       .finally(() => B(false));
   }
+  effect(() => {
+    if (err)
+      document
+        .querySelector('.desk [role="alert"]')
+        ?.scrollIntoView({ block: "center" });
+  }, [err]);
   const reload = () => api("studies").then(A);
   effect(() => run(reload), []);
   async function upload(e) {
@@ -474,14 +481,21 @@ function Viewer({ item: s, I, run, busy, user, back }) {
       e.currentTarget.setPointerCapture(e.pointerId);
     }
   }
+  const resultPanel = useRef(null);
   function analyze(auto) {
+    if (
+      auto &&
+      (pts.length || polygons.length) &&
+      !confirm("Discard unsaved polygons and estimate the canal automatically?")
+    )
+      return;
     if (res && !confirm("Replace the current analysis and exports?")) return;
     run(async () => {
       I(
         await api(
           "studies/" + s.id + "/analyze",
           auto
-            ? {}
+            ? { marks }
             : { polygons: pts.length ? [...polygons, pts] : polygons, marks },
         ),
       );
@@ -491,6 +505,15 @@ function Viewer({ item: s, I, run, busy, user, back }) {
       M("Pan");
       R(revision + 1);
       L("overlay");
+      if (window.innerWidth < 1024)
+        setTimeout(
+          () =>
+            resultPanel.current?.scrollIntoView({
+              behavior: "smooth",
+              block: "start",
+            }),
+          100,
+        );
     });
   }
   return (
@@ -541,7 +564,8 @@ function Viewer({ item: s, I, run, busy, user, back }) {
               <select value={layer} onChange={(e) => L(e.target.value)}>
                 {[
                   "overlay",
-                  "landmarks",
+                  ...(res.regions ? ["regions"] : []),
+                  ...(res.marks.length ? ["landmarks"] : []),
                   "path",
                   "mask",
                   "skeleton",
@@ -632,14 +656,82 @@ function Viewer({ item: s, I, run, busy, user, back }) {
           </div>
           {res && (
             <>
-              <h2 className="mt-8">{res.source} measurements</h2>
-              <p>{res.summary}</p>
+              <div className="result-panel" ref={resultPanel}>
+                <h2>
+                  {res.experimental
+                    ? "Canal estimates"
+                    : res.source + " measurements"}
+                </h2>
+                <p>{res.summary}</p>
+                {res.experimental && (
+                  <>
+                    <p className="research-note">
+                      {res.warning}{" "}
+                      {res.regions.length === 1 &&
+                        "An untraced side does not mean the canal is absent."}
+                    </p>
+                    <div className="flex flex-wrap gap-3 mt-4">
+                      {["original", "regions", "mask", "path", "overlay"].map(
+                        (k) => (
+                          <button
+                            key={k}
+                            aria-pressed={layer === k}
+                            onClick={() => {
+                              L(k);
+                              resultPanel.current
+                                .closest("section")
+                                .scrollIntoView({ behavior: "smooth" });
+                            }}
+                          >
+                            {k === "regions" ? "AI regions" : k}
+                          </button>
+                        ),
+                      )}
+                    </div>
+                    <p>
+                      {res.regions
+                        .map(
+                          (row) =>
+                            row.side +
+                            " · " +
+                            Math.round(row.region_score * 100) +
+                            "%",
+                        )
+                        .join(" / ")}
+                    </p>
+                    <small>
+                      Mean region scores are uncalibrated and do not measure
+                      tracing accuracy.
+                    </small>
+                  </>
+                )}
+                <div className="totals">
+                  <span>
+                    Skeleton length
+                    <strong>{res.total_graph_length_px.toFixed(1)} px</strong>
+                  </span>
+                  <span>
+                    Mask area<strong>{res.area_px.toLocaleString()} px²</strong>
+                  </span>
+                  <span>
+                    Length ratio
+                    <strong>
+                      {res.length_symmetry_ratio?.toFixed(3) ?? "N/A"}
+                    </strong>
+                  </span>
+                </div>
+              </div>
               {res.paths.map((p, i) => (
                 <details key={i} open={i === 0}>
                   <summary>
                     Path {i + 1} · {p.side} · {p.length} px
                   </summary>
                   <Plot values={p.widths} />
+                  {p.distances.map((d, j) => (
+                    <p key={j}>
+                      {d.name} to path · {d.distance_px} px
+                    </p>
+                  ))}
                   {Object.entries(p.metrics).map(([k, v]) => (
                     <p key={k}>
                       {k.replaceAll("_", " ")} · {v ?? "—"}
@@ -666,8 +758,16 @@ function Viewer({ item: s, I, run, busy, user, back }) {
             <Activity />
             {busy ? "Working…" : "Run AI analysis"}
           </button>
-          {!user.version && (
-            <p>Install trained weights to enable AI analysis.</p>
+          {user.version ? (
+            <p>
+              Experimental mandibular canal mapping. The OPG shows a bony canal,
+              not the nerve itself. Verify every trace. Measurements use image
+              pixels.
+            </p>
+          ) : (
+            <p>
+              This server has no active model. Manual analysis is available.
+            </p>
           )}
           <label>
             Manual annotation
@@ -739,7 +839,8 @@ function Viewer({ item: s, I, run, busy, user, back }) {
                   "overlay",
                   "mask",
                   "skeleton",
-                  "landmarks",
+                  ...(res.regions ? ["regions"] : []),
+                  ...(res.marks.length ? ["landmarks"] : []),
                   "path",
                 ].map((k) => (
                   <a download href={source(k.toLowerCase())} key={k}>

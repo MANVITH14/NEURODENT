@@ -8,6 +8,7 @@ dist/
 *.pt
 *.engine
 *.onnx
+!weights/region.onnx
 runs/
 private/
 *.csv

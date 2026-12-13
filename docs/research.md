@@ -1,6 +1,6 @@
 # Training and evaluation
 
-Work from the repository root. Use reviewed manifests described in the data guide. All commands below require real matching annotations. The linked tooth labels alone cannot support this training.
+These instructions cover optional fully supervised replacements. For the built-in AI see the [region model card](region-model.md). Work from the repository root. Use reviewed manifests described in the data guide. All commands below require real matching annotations. The linked tooth labels alone cannot support this training.
 
 ## Segmentation
 
@@ -33,6 +33,6 @@ Use independent expert reference measurements with one paired observation per su
 
 ## Promote and export
 
-Copy the selected segmentation best.pt to weights/canal.pt and the corresponding pose best.pt to weights/landmarks.pt. Keep the exact configuration and code revision with each pair. Restart FastAPI. Accept only trusted weights because model deserialization can execute code. The service checks preprocessing and landmark names and records hashes of the weight files.
+Copy the selected segmentation best.pt to weights/canal.pt and optionally the corresponding pose best.pt to weights/landmarks.pt. Keep the exact configuration and code revision with each pair. Restart FastAPI. Accept only trusted weights because model deserialization can execute code. The service checks preprocessing and landmark names and records hashes of the weight files.
 
 Run `python -m deployment.export private/scan.png` with a real de-identified image to produce checked ONNX graphs. Add --trt on an NVIDIA host with TensorRT trtexec on PATH to compile FP16 engines. The segmentation ONNX output contains logits. Apply sigmoid and resize to source dimensions before thresholding. Pose output requires YOLO postprocessing. The website uses PyTorch. Accelerated graphs are separate deployment artifacts. Compare their outputs and latency against PyTorch on the intended hardware before use.

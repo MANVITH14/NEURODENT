@@ -2,7 +2,7 @@
 
 Deploy Render first, then Vercel. The browser sends API requests to its own Vercel domain. Vercel forwards /api/* to the Render service, including uploads and downloads. The application uses secure, host-only cookies. The database and JWT credentials stay on Render.
 
-This setup is for demonstrating the manual workflow with authorized, de-identified research images. Registration is open. Do not upload identifying data. Review institutional approval and access controls before involving other users. The free web service can sleep or run out of memory on large images. Free Render Postgres databases expire. Check eligibility, expiry and pricing in Render before applying the Blueprint. Back up work before expiry.
+This setup is for demonstrating AI-assisted and manual analysis with authorized, de-identified research images. Registration is open. Do not upload identifying data. Review institutional approval and access controls before involving other users. The free web service can sleep or run out of memory on large images. Free Render Postgres databases expire. Check eligibility, expiry and pricing in Render before applying the Blueprint. Back up work before expiry.
 
 ## 1. Render
 
@@ -20,6 +20,6 @@ This setup is for demonstrating the manual workflow with authorized, de-identifi
 
 ## 3. Check the application
 
-Create a research account, refresh the page, sign out and sign back in. Try a small de-identified scan first. Open the viewer, trace a reviewed canal polygon, measure it and download the PDF. Reopen the saved study and delete it when finished. If the service is waking up, wait for its health endpoint before retrying. The hosting providers may enforce smaller upload or time limits than FastAPI.
+Create a research account, refresh the page, sign out and sign back in. Try a small de-identified scan first. Check /api/model for ready true. Open the viewer, choose Run AI analysis, compare the overlays against the original and download the PDF. Reopen the saved study and delete it when finished. If the service is waking up, wait for its health endpoint before retrying. The hosting providers may enforce smaller upload or time limits than FastAPI.
 
-The lightweight web requirements include image processing and reporting. AI analysis remains disabled until both trained checkpoints are available. For inference use the full dependency set and an adequately sized private model host as described in [operations](operations.md) and [research](research.md). Never commit patient scans, secret keys or private checkpoints to this public repository.
+The lightweight web service loads the [bundled ONNX model](region-model.md) at startup. If the button is disabled, confirm Render deployed the latest main commit and check /api/model on both domains. Reload the page to refresh the model status. To install fully supervised PyTorch models, see [operations](operations.md) and [research](research.md). Never commit patient scans, secret keys or private checkpoints.
