@@ -1,0 +1,54 @@
+# Viewer and REST API
+
+Sign up or sign in, enter an anonymous patient code, select a de-identified OPG and choose Open study. Each upload creates a separate study. The history belongs to the signed-in account. Deleting a study permanently removes its stored artifacts from the active database.
+
+## Manual review
+
+Use zoom, drag with Pan, and adjust brightness or contrast. Display controls leave the stored pixels unchanged. Select Canal and click around a visible boundary, then choose Close polygon. Repeat for the other side. Select each desired landmark class and click the corresponding point. Undo removes active vertices first, then marks, then completed polygons. Measure tracing accepts closed regions or at least three active vertices. Results are marked Manual. Unsaved edits are local. A new measurement replaces the previous analysis and export files.
+
+Choose the overlay, segmentation mask, skeleton, landmark, path or original layer. Change opacity to compare against the source. The screen uses transparent layers, while annotated downloads include the scan. The downloadable original is the normalized grayscale PNG without the submitted file header. The JSON includes coordinates, curve controls, width samples, branch locations and landmark distances. The CSV contains one row per path. The PDF includes visualizations, study code, measurements and review indicators. Protect downloaded files as sensitive research material.
+
+## AI review
+
+Both compatible weight files must exist when the server starts. Run AI analysis to apply the models to the stored image. Class confidence, keypoint visibility scores and mean foreground probability are model outputs with no guaranteed calibration. A missing checkpoint disables automatic analysis. Empty, excessively fragmented or unmeasurable masks return an error. The app makes no patient-specific treatment recommendations.
+
+~~~mermaid
+flowchart TD
+  A[Grayscale OPG] --> B[Configured preprocessing]
+  B --> C[YOLO11 pose]
+  B --> D[Attention U-Net]
+  D --> E[Resize probabilities and threshold]
+  E --> F[Morphological closing]
+  F --> G[Skeleton and connected components]
+  H[Manual canal polygons] --> G
+  G --> I[Weighted graph and spline]
+  C --> J[Landmarks]
+  K[Manual points] --> J
+  I --> L[Image-plane morphology]
+  J --> L
+  L --> M[Viewer, PDF, CSV, JSON and PNG]
+~~~
+
+## Geometry conventions
+
+Automatic masks use a configurable closing radius. This can connect short gaps or introduce spurious connections. Manual masks skip closing. Separate components are never forcibly joined across missing anatomy. The graph uses weighted eight-neighbor edges with redundant diagonals suppressed. Junction clusters represent branch points. Tiny fragments under four nodes and components without a four-node main path are excluded from length. Mask area includes all foreground.
+
+Total length includes branch edges. Displayed path length follows the smoothed approximate diameter of each component found by two farthest-node sweeps. Curvature uses spline derivatives, effective radius is reciprocal mean absolute curvature, tortuosity is arc length divided by chord, and orientation is the endpoint angle in image coordinates. A cubic Bézier approximation is exported separately. Width samples are twice the distance to background along the original skeleton trunk. Landmark distances are minimum sampled distances to the smoothed trunk. Review smoothing for deviations outside the mask. The bilateral ratio is shorter over longer length only when two components lie on opposite image halves. Image left does not establish patient left. All dimensions are in projected pixels.
+
+## API
+
+Interactive OpenAPI is at /docs and the specification is at /openapi.json. Send same-origin requests with the session cookie. JSON is used except for multipart upload and artifact downloads.
+
+| Method and route | Contract |
+|---|---|
+| POST /api/register | name, email, password of 10 to 256 characters. Creates account and session. |
+| POST /api/login | email, password and optional remember boolean |
+| GET /api/me | Account display name, labels and active model version |
+| POST /api/logout | Revokes account sessions |
+| GET /api/studies | Owned study records including current results |
+| POST /api/studies | Multipart code and file. Limit 25 MiB, 18 megapixels and one frame. |
+| POST /api/studies/{sid}/analyze | Empty JSON object invokes models. For manual analysis send polygons as arrays of x,y pairs and marks as objects with name and xy. |
+| GET /api/studies/{sid}/{name} | original, annotated, overlay, mask, skeleton, path, landmarks, pdf, csv, json or manual annotation |
+| DELETE /api/studies/{sid} | Delete owned study and associated artifacts |
+
+Errors include 401 for expired sessions, 404 for missing or unowned studies, 409 for a busy analyzer, 413 for oversized files, 422 for invalid inputs, 429 for rate limiting and 503 for missing weights.

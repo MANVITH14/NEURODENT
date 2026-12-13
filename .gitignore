@@ -1,0 +1,27 @@
+.venv/
+*.db*
+__pycache__/
+.pytest_cache/
+.env*
+node_modules/
+dist/
+*.pt
+*.engine
+*.onnx
+runs/
+private/
+*.csv
+*.dcm
+
+# Local clinical data and generated reports
+*.dicom
+*.jpg
+*.jpeg
+*.tif
+*.tiff
+*.png
+!frontend/public/tooth.png
+*.pdf
+*.zip
+*.sqlite*
+*.pem

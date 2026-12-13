@@ -1,0 +1,12 @@
+{
+ "labels":["Mental foramen","Mandibular foramen","Inferior border","Canal origin","Canal exit","Condyle"],
+ "canal":["Mandibular canal","IAN","Inferior alveolar canal"],
+ "classes":{"0":"Mandibular canal","1":"Mental foramen","2":"Mandibular foramen","3":"Inferior border","4":"Canal origin","5":"Canal exit","6":"Condyle"},
+ "aliases":{},
+ "size":[1024,512],
+ "mask_values":[1,255],
+ "box_fraction":0.035,
+ "preprocess":{"clahe":true,"median":3},
+ "threshold":0.5,
+ "gap":3
+}

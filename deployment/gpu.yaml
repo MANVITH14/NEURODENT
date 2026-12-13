@@ -1,0 +1,6 @@
+services:
+  api:
+    build:
+      args:
+        TORCH_INDEX: cu128
+    gpus: all

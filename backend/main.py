@@ -1,0 +1,307 @@
+import json, logging, os, time, secrets
+from collections import defaultdict, deque
+from threading import Lock
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+from contextlib import asynccontextmanager
+
+import cv2, numpy as np, jwt
+from argon2 import PasswordHasher
+from argon2.exceptions import VerifyMismatchError
+from fastapi import FastAPI, Depends, HTTPException, Request, Response, Form, UploadFile
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, EmailStr
+from sqlalchemy.exc import IntegrityError
+from backend.database import Base, engine, database, User, Study, Artifact
+from utils.image import decode, png, CFG
+from utils.geometry import describe
+from reports.render import layers, exports
+
+SECRET = os.getenv("JWT_SECRET", secrets.token_hex(48))
+PROD = os.getenv("PRODUCTION") == "1"
+if PROD and (
+    len(os.getenv("JWT_SECRET", "")) < 32 or engine.dialect.name != "postgresql"
+):
+    raise RuntimeError("Production requires PostgreSQL and a strong JWT_SECRET")
+log = logging.getLogger("uvicorn.error")
+hasher = PasswordHasher()
+attempts = defaultdict(deque)
+mutex = Lock()
+analysis_lock = Lock()
+
+
+@asynccontextmanager
+async def lifespan(app):
+    Base.metadata.create_all(engine)
+    app.state.model = None
+    if Path("weights/canal.pt").is_file() and Path("weights/landmarks.pt").is_file():
+        from models.predict import Predictor
+
+        app.state.model = Predictor()
+    yield
+
+
+app = FastAPI(title="NeuroDent Research API", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def protect(req: Request, call_next):
+    if req.method not in ("GET", "HEAD") and (
+        req.headers.get("sec-fetch-site") == "cross-site"
+        or (
+            req.headers.get("sec-fetch-site") != "same-origin"
+            and req.headers.get("origin")
+            and req.headers["origin"].split("://")[-1] != req.headers.get("host")
+        )
+    ):
+        return Response(status_code=403)
+    if int(req.headers.get("content-length") or 0) > 26 * 1024**2:
+        return Response(
+            status_code=413,
+            content='{"detail":"Upload limit is 25 MB"}',
+            media_type="application/json",
+        )
+    r = await call_next(req)
+    r.headers["X-Content-Type-Options"] = "nosniff"
+    r.headers["X-Frame-Options"] = "DENY"
+    if req.url.path.startswith("/api/"):
+        r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+class Account(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=256)
+    name: str = Field(default="", max_length=80)
+    remember: bool = False
+
+
+def limit(req: Request):
+    with mutex:
+        q = attempts[req.client.host]
+        while q and time.time() - q[0] > 60:
+            q.popleft()
+        if len(q) >= 15:
+            raise HTTPException(429, "Please wait one minute before retrying.")
+        q.append(time.time())
+
+
+def current(req: Request, db=Depends(database)) -> User:
+    try:
+        claims = jwt.decode(
+            req.cookies.get("session", ""), SECRET, algorithms=["HS256"]
+        )
+        u = db.get(User, claims["sub"])
+        if u and u.epoch == claims["epoch"]:
+            return u
+    except jwt.InvalidTokenError:
+        pass
+    raise HTTPException(401, "Sign in to continue.")
+
+
+@app.get("/api/me")
+def profile(user=Depends(current)):
+    return dict(
+        name=user.name,
+        labels=CFG["labels"],
+        version=getattr(app.state.model, "version", None),
+    )
+
+
+def sign(user, response, remember):
+    seconds = 604800 if remember else 28800
+    token = jwt.encode(
+        dict(sub=user.id, epoch=user.epoch, exp=int(time.time()) + seconds),
+        SECRET,
+        algorithm="HS256",
+    )
+    response.set_cookie(
+        "session",
+        token,
+        httponly=True,
+        secure=PROD,
+        samesite="lax",
+        max_age=seconds if remember else None,
+    )
+    return profile(user)
+
+
+@app.post("/api/register", dependencies=[Depends(limit)])
+def register(data: Account, response: Response, db=Depends(database)):
+    if len(data.password) < 10 or not data.name.strip():
+        raise HTTPException(422, "Enter a name and at least 10 password characters.")
+    u = User(
+        id=uuid4().hex,
+        email=data.email.lower(),
+        name=data.name.strip(),
+        password=hasher.hash(data.password),
+    )
+    db.add(u)
+    try:
+        db.commit()
+    except IntegrityError:
+        raise HTTPException(409, "Account unavailable. Try signing in.")
+    return sign(u, response, False)
+
+
+@app.post("/api/login", dependencies=[Depends(limit)])
+def login(data: Account, response: Response, db=Depends(database)):
+    u = db.query(User).filter_by(email=data.email.lower()).first()
+    try:
+        if u and hasher.verify(u.password, data.password):
+            return sign(u, response, data.remember)
+    except VerifyMismatchError:
+        pass
+    raise HTTPException(401, "Incorrect email or password.")
+
+
+@app.post("/api/logout")
+def logout(response: Response, user=Depends(current), db=Depends(database)):
+    user.epoch += 1
+    db.commit()
+    response.delete_cookie("session")
+    return True
+
+
+def owned(sid: str, user=Depends(current), db=Depends(database)):
+    s = db.query(Study).filter_by(id=sid, owner=user.id).first()
+    if not s:
+        raise HTTPException(404, "Study not found")
+    return s
+
+
+@app.get("/api/studies")
+def studies(user=Depends(current), db=Depends(database)):
+    return [
+        s.public()
+        for s in db.query(Study).filter_by(owner=user.id).order_by(Study.date.desc())
+    ]
+
+
+@app.post("/api/studies")
+def upload(
+    file: UploadFile,
+    code: str = Form(pattern=r"^[A-Za-z0-9_-]{1,40}$"),
+    user=Depends(current),
+    db=Depends(database),
+):
+    raw = file.file.read(25 * 1024**2 + 1)
+    if len(raw) > 25 * 1024**2:
+        raise HTTPException(413, "Upload limit is 25 MB.")
+    try:
+        im = decode(raw, Path(file.filename or "").suffix)
+    except Exception:
+        raise HTTPException(
+            422, "Unsupported scan. Use a single frame up to 18 megapixels."
+        )
+    s = Study(
+        id=uuid4().hex,
+        owner=user.id,
+        code=code,
+        w=im.shape[1],
+        h=im.shape[0],
+        date=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    )
+    db.add(s)
+    db.flush()
+    db.add(Artifact(study=s.id, name="original", data=png(im)))
+    db.commit()
+    return s.public()
+
+
+@app.delete("/api/studies/{sid}")
+def remove(s=Depends(owned), db=Depends(database)):
+    db.query(Artifact).filter_by(study=s.id).delete()
+    db.delete(s)
+    db.commit()
+    return True
+
+
+class Mark(BaseModel):
+    name: str
+    xy: tuple[int, int]
+
+
+class Analysis(BaseModel):
+    polygons: list[list[tuple[int, int]]] | None = Field(default=None, max_length=100)
+    marks: list[Mark] = Field(default_factory=list, max_length=100)
+
+
+@app.post("/api/studies/{sid}/analyze")
+def analyze(data: Analysis, s=Depends(owned), db=Depends(database)):
+    if not analysis_lock.acquire(False):
+        raise HTTPException(409, "Another analysis is running. Try again shortly.")
+    try:
+        im = cv2.imdecode(
+            np.frombuffer(db.get(Artifact, (s.id, "original")).data, np.uint8), 0
+        )
+        meta = {}
+        if data.polygons is None:
+            if not app.state.model:
+                raise HTTPException(503, "Both trained models are required.")
+            mask, marks, meta = app.state.model(im)
+            s.version = app.state.model.version
+            source = "AI " + s.version
+            s.annotation = None
+            gap = CFG["gap"]
+        else:
+            mask = np.zeros_like(im)
+
+            def valid(p):
+                return 0 <= p[0] < s.w and 0 <= p[1] < s.h
+
+            for poly in data.polygons:
+                if not 3 <= len(poly) <= 10000 or not all(map(valid, poly)):
+                    raise ValueError("Invalid canal polygon.")
+                cv2.fillPoly(mask, [np.int32(poly)], 255)
+            if any(m.name not in CFG["labels"] or not valid(m.xy) for m in data.marks):
+                raise ValueError("Invalid landmark.")
+            s.annotation = data.model_dump()
+            marks = s.annotation["marks"]
+            s.version = None
+            source = "Manual"
+            gap = 0
+        result, mask, sk = describe(mask, marks, gap)
+        result.update(meta, source=source, closing_radius_px=gap)
+        imgs = layers(im, mask, sk, result)
+        files = exports(im, imgs, result, s.code, s.date)
+        files.update({k: png(a) for k, a in imgs.items()})
+        if s.annotation:
+            files["annotation"] = json.dumps(s.annotation).encode()
+        db.query(Artifact).filter(
+            Artifact.study == s.id, Artifact.name != "original"
+        ).delete()
+        for name, blob in files.items():
+            db.add(Artifact(study=s.id, name=name, data=blob))
+        s.result = result
+        db.commit()
+        log.info("Completed %s analysis", source)
+        return s.public()
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    finally:
+        analysis_lock.release()
+
+
+@app.get("/api/studies/{sid}/{name}")
+def download(name: str, s=Depends(owned), db=Depends(database)):
+    obj = db.get(Artifact, (s.id, name))
+    if not obj:
+        raise HTTPException(404, "Artifact unavailable")
+    kind = {
+        "pdf": "application/pdf",
+        "json": "application/json",
+        "annotation": "application/json",
+        "csv": "text/csv",
+    }.get(name, "image/png")
+    ext = "png" if kind == "image/png" else kind.split("/")[1]
+    return Response(
+        obj.data,
+        media_type=kind,
+        headers={"Content-Disposition": f'inline; filename="{s.code}-{name}.{ext}"'},
+    )
+
+
+if Path("frontend/dist").is_dir():
+    app.mount("/", StaticFiles(directory="frontend/dist", html=True))
