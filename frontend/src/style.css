@@ -480,3 +480,20 @@ section select {
 .desk summary {
   overflow-wrap: anywhere;
 }
+.viewer {
+  scroll-margin-top: 12px;
+}
+.viewer .result-panel {
+  margin-top: 10px;
+}
+.viewer .result-panel button {
+  min-height: 36px;
+}
+.viewer .stage img {
+  height: auto;
+  user-select: none;
+}
+.viewer h2,
+.desk h2 {
+  overflow-wrap: anywhere;
+}

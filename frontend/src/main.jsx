@@ -455,7 +455,7 @@ function Viewer({ item: s, I, run, busy, user, back }) {
   let [z, Z] = state(1),
     [b, B] = state(100),
     [c, C] = state(100),
-    [o, O] = state(85),
+    [o, O] = state(100),
     [pan, P] = state([0, 0]),
     drag = useRef(),
     [layer, L] = state("overlay"),
@@ -466,22 +466,62 @@ function Viewer({ item: s, I, run, busy, user, back }) {
     [revision, R] = state(0);
   let url = "/api/studies/" + s.id + "/",
     res = s.result,
-    source = (k) => url + k + "?v=" + revision,
+    source = (k) => url + k + "?v=" + revision + "&retry=" + retry,
     edit = mode !== "Pan";
+  const resultPanel = useRef(null);
+  const [failed, fail] = state("");
+  const [retry, refresh] = state(0);
+  const [refining, refine] = state(false);
+  const vertex = useRef(null);
+  function resetView() {
+    P([0, 0]);
+    Z(1);
+    B(100);
+    C(100);
+    O(100);
+  }
+  effect(() => {
+    if (res) resultPanel.current?.scrollIntoView({ block: "start" });
+  }, [res]);
+  function coordinates(e) {
+    const r = e.currentTarget.getBoundingClientRect();
+    const pixel = (v, n) => Math.max(0, Math.min(n - 1, Math.round(v * n)));
+    return [
+      pixel((e.clientX - r.left) / r.width, s.w),
+      pixel((e.clientY - r.top) / r.height, s.h),
+    ];
+  }
   function point(e) {
-    let r = e.currentTarget.getBoundingClientRect(),
-      p = [
-        Math.round(((e.clientX - r.left) / r.width) * (s.w - 1)),
-        Math.round(((e.clientY - r.top) / r.height) * (s.h - 1)),
-      ];
-    if (mode === "Canal") T([...pts, p]);
+    if (busy || !e.isPrimary) return;
+    const p = coordinates(e);
+    if (e.target.dataset.handle) {
+      vertex.current = e.target.dataset.handle.split(",").map(Number);
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } else if (mode === "Canal") T([...pts, p]);
     else if (edit) K([...marks, { name: mode, xy: p }]);
     else {
       drag.current = [e.clientX - pan[0], e.clientY - pan[1]];
       e.currentTarget.setPointerCapture(e.pointerId);
     }
   }
-  const resultPanel = useRef(null);
+  function stopDrag() {
+    vertex.current = drag.current = null;
+  }
+  function toggleRefinement() {
+    if (
+      !refining &&
+      (pts.length || polygons.length || marks.length) &&
+      !confirm("Replace unsaved edits with the saved tracing?")
+    )
+      return;
+    G(refining ? [] : res.outlines);
+    K(refining ? [] : res.marks.map(({ name, xy }) => ({ name, xy })));
+    T([]);
+    M("Pan");
+    L(refining ? "overlay" : "original");
+    refine(!refining);
+    resetView();
+  }
   function analyze(auto) {
     if (
       auto &&
@@ -505,21 +545,15 @@ function Viewer({ item: s, I, run, busy, user, back }) {
       M("Pan");
       R(revision + 1);
       L("overlay");
-      if (window.innerWidth < 1024)
-        setTimeout(
-          () =>
-            resultPanel.current?.scrollIntoView({
-              behavior: "smooth",
-              block: "start",
-            }),
-          100,
-        );
+      refine(false);
+      resetView();
+      fail("");
     });
   }
   return (
     <>
       <div className="flex items-center gap-4 mb-4">
-        <button onClick={back}>
+        <button disabled={busy} onClick={back}>
           <ArrowLeft />
           Studies
         </button>
@@ -540,41 +574,44 @@ function Viewer({ item: s, I, run, busy, user, back }) {
         </button>
       </div>
       <div className="grid lg:grid-cols-[minmax(0,1fr)_330px] gap-5">
-        <section>
-          <div className="flex gap-4 flex-wrap items-center">
-            <button onClick={() => Z(Math.max(0.5, z - 0.25))}>
+        <section ref={resultPanel} className="viewer min-w-0">
+          {res && (
+            <>
+              <div className="flex items-center flex-wrap gap-2 justify-between">
+                <h2>
+                  {refining
+                    ? "Edit canal outline"
+                    : res.experimental
+                      ? "Canal estimates"
+                      : res.source + " measurements"}
+                </h2>
+                {!refining && (
+                  <a download href={source("annotated")}>
+                    <Download />
+                    Annotated X-ray
+                  </a>
+                )}
+              </div>
+              {!refining && <p role="status">{res.summary}</p>}
+            </>
+          )}
+          <div className="flex gap-3 flex-wrap items-center">
+            <button
+              aria-label="Zoom out"
+              onClick={() => Z(Math.max(0.5, z - 0.25))}
+            >
               <Minus />
             </button>
             {z * 100}%
-            <button onClick={() => Z(Math.min(6, z + 0.25))}>
+            <button
+              aria-label="Zoom in"
+              onClick={() => Z(Math.min(6, z + 0.25))}
+            >
               <Plus />
             </button>
-            <button
-              onClick={() => {
-                P([0, 0]);
-                B(100);
-                C(100);
-                Z(1);
-                O(85);
-              }}
-            >
+            <button onClick={resetView}>
               <RotateCcw /> Reset
             </button>
-            {res && (
-              <select value={layer} onChange={(e) => L(e.target.value)}>
-                {[
-                  "overlay",
-                  ...(res.regions ? ["regions"] : []),
-                  ...(res.marks.length ? ["landmarks"] : []),
-                  "path",
-                  "mask",
-                  "skeleton",
-                  "original",
-                ].map((k) => (
-                  <option key={k}>{k}</option>
-                ))}
-              </select>
-            )}
           </div>
           <div className="stage">
             <div
@@ -592,17 +629,27 @@ function Viewer({ item: s, I, run, busy, user, back }) {
               }}
             >
               <img
-                src={source("original")}
+                src={url + "original?retry=" + retry}
+                alt="Original panoramic X-ray"
+                draggable={false}
+                onError={() => fail("original")}
+                width={s.w}
+                height={s.h}
                 style={{
                   width: "100%",
                   filter: "brightness(" + b + "%) contrast(" + c + "%)",
                 }}
               />
-              {res && layer !== "original" && (
+              {res && !["original", "path", "regions"].includes(layer) && (
                 <img
                   className="absolute inset-0 w-full"
                   src={source(layer)}
-                  style={{ opacity: o / 100 }}
+                  alt={layer}
+                  draggable={false}
+                  onError={() => fail(layer)}
+                  style={{
+                    opacity: ["mask", "skeleton"].includes(layer) ? 1 : o / 100,
+                  }}
                 />
               )}
               <svg
@@ -612,15 +659,62 @@ function Viewer({ item: s, I, run, busy, user, back }) {
                 preserveAspectRatio="none"
                 onPointerDown={point}
                 onPointerMove={(e) => {
-                  if (drag.current)
+                  if (!e.isPrimary || busy) return;
+                  if (vertex.current) {
+                    const [i, j] = vertex.current;
+                    const p = coordinates(e);
+                    G((previous) =>
+                      previous.map((poly, k) =>
+                        k !== i ? poly : poly.map((v, l) => (l === j ? p : v)),
+                      ),
+                    );
+                  } else if (drag.current)
                     P([
                       e.clientX - drag.current[0],
                       e.clientY - drag.current[1],
                     ]);
                 }}
-                onLostPointerCapture={() => (drag.current = null)}
-                onPointerUp={() => (drag.current = null)}
+                onLostPointerCapture={stopDrag}
+                onPointerUp={stopDrag}
+                onPointerCancel={stopDrag}
               >
+                {res && (
+                  <g pointerEvents="none" opacity={o / 100}>
+                    {["overlay", "path"].includes(layer) &&
+                      res.paths.map(({ polyline }, i) => (
+                        <g
+                          key={i}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          fill="none"
+                        >
+                          <polyline
+                            points={polyline.join(" ")}
+                            stroke="#062837"
+                            strokeWidth="4"
+                            vectorEffect="non-scaling-stroke"
+                          />
+                          <polyline
+                            points={polyline.join(" ")}
+                            stroke="#80ff90"
+                            strokeWidth="2.2"
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        </g>
+                      ))}
+                    {layer === "regions" &&
+                      res.regions.map(({ boundary }, i) => (
+                        <polygon
+                          key={i}
+                          points={boundary.join(" ")}
+                          stroke="#ffbf32"
+                          fill="#ffbf3244"
+                          strokeWidth="2"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      ))}
+                  </g>
+                )}
                 {[...polygons, pts].map((a, i) => (
                   <polygon
                     key={i}
@@ -633,36 +727,145 @@ function Viewer({ item: s, I, run, busy, user, back }) {
                 {[...pts, ...marks.map((m) => m.xy)].map(([x, y], i) => (
                   <circle key={i} cx={x} cy={y} r={s.w / 250} fill="gold" />
                 ))}
+                {refining &&
+                  polygons.map((poly, i) =>
+                    poly.map(([x, y], j) => (
+                      <circle
+                        key={i + "," + j}
+                        data-handle={i + "," + j}
+                        cx={x}
+                        cy={y}
+                        r={s.w / (90 * z)}
+                        fill="#ffcf44"
+                        stroke="#07182e"
+                        strokeWidth={s.w / (600 * z)}
+                        style={{ cursor: "move" }}
+                      />
+                    )),
+                  )}
               </svg>
             </div>
           </div>
-          <div className="grid sm:grid-cols-3 gap-4">
-            {[
-              ["Brightness", b, B],
-              ["Contrast", c, C],
-              ["Opacity", o, O],
-            ].map(([n, v, set]) => (
-              <label key={n}>
-                {n} {v}%
-                <input
-                  className="block w-full mt-2"
-                  type="range"
-                  max={n === "Opacity" ? 100 : 200}
-                  value={v}
-                  onChange={(e) => set(+e.target.value)}
-                />
-              </label>
-            ))}
-          </div>
+          {(failed === "original" || failed === layer) && (
+            <p role="alert">
+              Could not load the {failed} image.{" "}
+              <button
+                onClick={() => {
+                  refresh(retry + 1);
+                  fail("");
+                }}
+              >
+                Retry
+              </button>
+            </p>
+          )}
           {res && (
+            <div className="result-panel">
+              {!refining && (
+                <>
+                  <small>
+                    {
+                      {
+                        overlay: "Green centerline · Blue canal mask",
+                        path: "Green centerline",
+                        regions:
+                          "Amber regions show approximate canal locations.",
+                        mask: "White pixels show the canal mask.",
+                        skeleton: "White pixels show the skeleton.",
+                        landmarks: "Numbered landmark positions",
+                        original: "Original X-ray",
+                      }[layer]
+                    }
+                  </small>
+                  <div className="flex flex-wrap gap-2 my-3">
+                    {[
+                      "overlay",
+                      "original",
+                      "path",
+                      ...(res.regions ? ["regions"] : []),
+                      "mask",
+                      "skeleton",
+                      ...(res.marks.length ? ["landmarks"] : []),
+                    ].map((k) => (
+                      <button
+                        key={k}
+                        aria-pressed={layer === k}
+                        onClick={() => {
+                          L(k);
+                          if (!o) O(100);
+                        }}
+                      >
+                        {k === "regions" ? "AI regions" : k}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+              {!refining && (
+                <div className="my-3">
+                  {res.paths.slice(0, 2).map((path, i) => (
+                    <div key={i} className="text-sm mb-2">
+                      <strong>
+                        Path {i + 1} · {path.side}
+                      </strong>
+                      <br />
+                      {path.length.toFixed(1)} px long ·{" "}
+                      {path.metrics.mean_diameter_px.toFixed(1)} px mean width
+                    </div>
+                  ))}
+                  {res.paths.length > 2 && (
+                    <small>See all {res.paths.length} paths below.</small>
+                  )}
+                </div>
+              )}
+              {!!res.outlines?.length && (
+                <button disabled={busy} onClick={toggleRefinement}>
+                  {refining ? "Cancel edits" : "Refine trace"}
+                </button>
+              )}
+              {refining && (
+                <>
+                  <p>
+                    Zoom in and drag the gold points to correct the outline.
+                    Drag the image to pan. Saving replaces the results with
+                    manual measurements.
+                  </p>
+                  <button
+                    disabled={busy || !polygons.length || !!pts.length}
+                    onClick={() => analyze(false)}
+                  >
+                    {busy ? "Recalculating…" : "Save corrected tracing"}
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+          <details key={res ? "result" : "input"} open={!res}>
+            <summary>Image adjustments</summary>
+            <div className="grid sm:grid-cols-3 gap-4">
+              {[
+                ["Brightness", b, B],
+                ["Contrast", c, C],
+                ...(!["original", "mask", "skeleton"].includes(layer)
+                  ? [["Opacity", o, O]]
+                  : []),
+              ].map(([n, v, set]) => (
+                <label key={n}>
+                  {n} {v}%
+                  <input
+                    className="block w-full mt-2"
+                    type="range"
+                    max={n === "Opacity" ? 100 : 200}
+                    value={v}
+                    onChange={(e) => set(+e.target.value)}
+                  />
+                </label>
+              ))}
+            </div>
+          </details>
+          {res && !refining && (
             <>
-              <div className="result-panel" ref={resultPanel}>
-                <h2>
-                  {res.experimental
-                    ? "Canal estimates"
-                    : res.source + " measurements"}
-                </h2>
-                <p>{res.summary}</p>
+              <div className="result-panel">
                 {res.experimental && (
                   <>
                     <p className="research-note">
@@ -670,39 +873,24 @@ function Viewer({ item: s, I, run, busy, user, back }) {
                       {res.regions.length === 1 &&
                         "An untraced side does not mean the canal is absent."}
                     </p>
-                    <div className="flex flex-wrap gap-3 mt-4">
-                      {["original", "regions", "mask", "path", "overlay"].map(
-                        (k) => (
-                          <button
-                            key={k}
-                            aria-pressed={layer === k}
-                            onClick={() => {
-                              L(k);
-                              resultPanel.current
-                                .closest("section")
-                                .scrollIntoView({ behavior: "smooth" });
-                            }}
-                          >
-                            {k === "regions" ? "AI regions" : k}
-                          </button>
-                        ),
-                      )}
-                    </div>
-                    <p>
-                      {res.regions
-                        .map(
-                          (row) =>
-                            row.side +
-                            " · " +
-                            Math.round(row.region_score * 100) +
-                            "%",
-                        )
-                        .join(" / ")}
-                    </p>
-                    <small>
-                      Mean region scores are uncalibrated and do not measure
-                      tracing accuracy.
-                    </small>
+                    <details>
+                      <summary>AI region scores</summary>
+                      <p>
+                        {res.regions
+                          .map(
+                            (row) =>
+                              row.side +
+                              " · " +
+                              Math.round(row.region_score * 100) +
+                              "%",
+                          )
+                          .join(" / ")}
+                      </p>
+                      <small>
+                        Mean region scores are uncalibrated and do not measure
+                        tracing accuracy.
+                      </small>
+                    </details>
                   </>
                 )}
                 <div className="totals">
@@ -752,12 +940,18 @@ function Viewer({ item: s, I, run, busy, user, back }) {
           <h2>Analysis</h2>
           <button
             className="primary"
-            disabled={busy || !user.version}
+            disabled={busy || refining || !user.version}
             onClick={() => analyze(true)}
           >
             <Activity />
-            {busy ? "Working…" : "Run AI analysis"}
+            {busy ? "Processing X-ray…" : "Run AI analysis"}
           </button>
+          {busy && (
+            <p role="status">
+              Please keep this study open while the server processes your
+              request.
+            </p>
+          )}
           {user.version ? (
             <p>
               Experimental mandibular canal mapping. The OPG shows a bony canal,

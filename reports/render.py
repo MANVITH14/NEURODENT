@@ -6,9 +6,30 @@ from utils.image import png
 
 
 def layers(im: np.ndarray, mask: np.ndarray, sk: np.ndarray, r: dict) -> dict:
+    """Encode each layer before reusing the same full-resolution RGBA buffer."""
     h, w = im.shape
-    marks = np.zeros((h, w, 4), np.uint8)
-    paths = marks.copy()
+    result = {"mask": png(mask), "skeleton": png(sk)}
+    canvas = np.zeros((h, w, 4), np.uint8)
+    draw_marks(canvas, r, w)
+    result["landmarks"] = png(canvas)
+    canvas.fill(0)
+    draw_paths(canvas, r, w)
+    result["path"] = png(canvas)
+    canvas[mask > 0] = (255, 130, 12, 140)
+    draw_paths(canvas, r, w)
+    draw_marks(canvas, r, w)
+    result["overlay"] = png(canvas)
+    if r.get("regions"):
+        canvas.fill(0)
+        for item in r["regions"]:
+            edge = np.int32(item["boundary"])
+            cv2.fillPoly(canvas, [edge], (32, 180, 255, 55))
+            cv2.polylines(canvas, [edge], True, (32, 180, 255, 255), max(2, w // 600))
+        result["regions"] = png(canvas)
+    return result
+
+
+def draw_marks(marks: np.ndarray, r: dict, w: int) -> None:
     for i, m in enumerate(r["marks"], 1):
         p = tuple(map(int, m["xy"]))
         cv2.circle(marks, p, max(3, w // 160), (20, 198, 255, 255), -1)
@@ -21,6 +42,9 @@ def layers(im: np.ndarray, mask: np.ndarray, sk: np.ndarray, r: dict) -> dict:
             (20, 198, 255, 255),
             2,
         )
+
+
+def draw_paths(paths: np.ndarray, r: dict, w: int) -> None:
     for path in r["paths"]:
         cv2.polylines(
             paths,
@@ -29,19 +53,21 @@ def layers(im: np.ndarray, mask: np.ndarray, sk: np.ndarray, r: dict) -> dict:
             (0, 255, 140, 255),
             max(2, w // 550),
         )
-    overlay = np.zeros_like(paths)
-    overlay[mask > 0] = (255, 130, 12, 140)
-    for a in (paths, marks):
-        overlay[a[:, :, 3] > 0] = a[a[:, :, 3] > 0]
-    result = dict(mask=mask, skeleton=sk, path=paths, landmarks=marks, overlay=overlay)
-    if r.get("regions"):
-        regions = np.zeros_like(paths)
-        for item in r["regions"]:
-            edge = np.int32(item["boundary"])
-            cv2.fillPoly(regions, [edge], (32, 180, 255, 55))
-            cv2.polylines(regions, [edge], True, (32, 180, 255, 255), max(2, w // 600))
-        result["regions"] = regions
-    return result
+
+
+def composite(im: np.ndarray, data: bytes) -> np.ndarray:
+    """Blend in strips to bound temporary allocations for large scans."""
+    layer = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED)
+    image = cv2.cvtColor(im, cv2.COLOR_GRAY2BGR)
+    for start in range(0, len(im), 64):
+        stripe = layer[start : start + 64]
+        dest = image[start : start + 64]
+        visible = stripe[:, :, 3] > 0
+        alpha = stripe[visible, 3:4].astype(np.float32) / 255
+        dest[visible] = (
+            dest[visible] * (1 - alpha) + stripe[visible, :3] * alpha
+        ).astype(np.uint8)
+    return image
 
 
 def exports(im: np.ndarray, imgs: dict, r: dict, code: str, date: str) -> dict:
@@ -93,7 +119,6 @@ def exports(im: np.ndarray, imgs: dict, r: dict, code: str, date: str) -> dict:
 
     header("Panoramic canal analysis")
     originals = {}
-    base = cv2.cvtColor(im, cv2.COLOR_GRAY2BGR)
     for i, name in enumerate(
         [
             "original",
@@ -106,15 +131,9 @@ def exports(im: np.ndarray, imgs: dict, r: dict, code: str, date: str) -> dict:
         if name == "original":
             image = im
         elif name == "mask":
-            image = imgs[name]
+            image = cv2.imdecode(np.frombuffer(imgs[name], np.uint8), 0)
         else:
-            layer = imgs[name]
-            image = base.copy()
-            visible = layer[:, :, 3] > 0
-            alpha = layer[visible, 3:4].astype(np.float32) / 255
-            image[visible] = (
-                base[visible] * (1 - alpha) + layer[visible, :3] * alpha
-            ).astype(np.uint8)
+            image = composite(im, imgs[name])
         if name == "overlay":
             originals[name] = png(image)
         if i < 4:
@@ -130,6 +149,7 @@ def exports(im: np.ndarray, imgs: dict, r: dict, code: str, date: str) -> dict:
                 ImageReader(io.BytesIO(data)), x, y, 250, 130, preserveAspectRatio=True
             )
             doc.drawString(x, y + 138, name.capitalize())
+        del image
     line(368, "Research summary", 14, True)
     line(343, r["summary"], 9)
     line(

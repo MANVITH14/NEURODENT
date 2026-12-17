@@ -8,6 +8,12 @@ Use zoom, drag with Pan, and adjust brightness or contrast. Display controls lea
 
 Choose the overlay, segmentation mask, skeleton, landmark, path or original layer. Change opacity to compare against the source. The screen uses transparent layers, while annotated downloads include the scan. The downloadable original is the normalized grayscale PNG without the submitted file header. The JSON includes coordinates, curve controls, width samples, branch locations and landmark distances. The CSV contains one row per path. The PDF includes visualizations, study code, measurements and review indicators. Protect downloaded files as sensitive research material.
 
+## Correcting a result
+
+After processing, the viewer returns to the fitted X-ray. Green lines show the measured centerlines. Blue shows the mask. Compare Original and Overlay, then inspect both sides at higher zoom. Image left and right describe the screen. Length and mean width refer only to the visible traced segments and are in pixels.
+
+Choose Refine trace on a newly measured study. Drag gold points to adjust the simplified mask boundary. Zoom in to separate nearby points. Cancel edits restores the saved analysis. Save corrected tracing recalculates the mask, skeleton, measurements and reports as Manual. Simplification can change pixel measurements even if no points are moved. Download any previous results you wish to keep before saving. Older studies without stored outlines need a new analysis to enable refinement.
+
 ## AI review
 
 The [built-in model](region-model.md) runs without external checkpoints. An optional trained canal.pt overrides it, with optional landmarks.pt for automatic points. Run AI analysis to apply the models to the stored image. Class confidence, keypoint visibility scores and mean foreground probability are model outputs with no guaranteed calibration. If no canal model is available the server disables automatic analysis. Empty, excessively fragmented or unmeasurable masks return an error. The app makes no patient-specific treatment recommendations.

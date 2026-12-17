@@ -237,9 +237,14 @@ def upload(
 
 @app.delete("/api/studies/{sid}")
 def remove(s=Depends(owned), db=Depends(database)):
-    db.query(Artifact).filter_by(study=s.id).delete()
-    db.delete(s)
-    db.commit()
+    if not analysis_lock.acquire(False):
+        raise HTTPException(409, "Analysis in progress. Retry deletion shortly.")
+    try:
+        db.query(Artifact).filter_by(study=s.id).delete()
+        db.delete(s)
+        db.commit()
+    finally:
+        analysis_lock.release()
     return True
 
 
@@ -258,9 +263,11 @@ def analyze(data: Analysis, s=Depends(owned), db=Depends(database)):
     if not analysis_lock.acquire(False):
         raise HTTPException(409, "Another analysis is running. Try again shortly.")
     try:
-        im = cv2.imdecode(
-            np.frombuffer(db.get(Artifact, (s.id, "original")).data, np.uint8), 0
-        )
+        original = db.get(Artifact, (s.id, "original"))
+        if original is None:
+            raise HTTPException(404, "Study image unavailable.")
+        im = cv2.imdecode(np.frombuffer(original.data, np.uint8), 0)
+        del original
         meta = {}
         if data.polygons is None:
             if not app.state.model:
@@ -301,6 +308,21 @@ def analyze(data: Analysis, s=Depends(owned), db=Depends(database)):
             gap = 0
         result, mask, sk = describe(mask, marks, gap)
         result.update(meta, source=source, closing_radius_px=gap)
+        # Use the measured mask, never the larger localization boxes, for editing.
+        if data.polygons is not None:
+            result["outlines"] = s.annotation["polygons"]
+        elif meta.get("experimental"):
+            contours, _ = cv2.findContours(
+                mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+            )
+            outlines = [
+                cv2.approxPolyDP(c, max(1, s.w / 650), True).reshape(-1, 2).tolist()
+                for c in sorted(contours, key=lambda c: cv2.boundingRect(c)[0])
+            ]
+            if len(outlines) == len(meta["regions"]) and all(
+                len(poly) >= 3 for poly in outlines
+            ):
+                result["outlines"] = outlines
         if meta.get("experimental"):
             lengths = [p["length"] for p in result["paths"]]
             limited = (
@@ -320,8 +342,9 @@ def analyze(data: Analysis, s=Depends(owned), db=Depends(database)):
                 "Experimental 2D canal estimate. Boundaries and widths are image-derived. The nerve itself is not visible."
             )
         imgs = layers(im, mask, sk, result)
+        del mask, sk
         files = exports(im, imgs, result, s.code, s.date)
-        files.update({k: png(a) for k, a in imgs.items()})
+        files.update(imgs)
         if s.annotation:
             files["annotation"] = json.dumps(s.annotation).encode()
         db.query(Artifact).filter(

@@ -172,4 +172,18 @@ def test_canal_analysis(client):
             cv2.IMREAD_UNCHANGED,
         )
         assert decoded.shape[:2] == (study["h"], study["w"]) and decoded.any()
+    if result.get("experimental"):
+        outlines = result["outlines"]
+        assert len(outlines) == len(result["regions"])
+        assert all(
+            0 <= x < study["w"] and 0 <= y < study["h"]
+            for poly in outlines for x, y in poly
+        )
+        outlines[0][0][1] = max(0, outlines[0][0][1] - 3)
+        revised = client.post(url + "/analyze", json={"polygons": outlines})
+        assert revised.is_success
+        manual = revised.json()["result"]
+        assert manual["source"] == "Manual" and manual["outlines"] == outlines
+        assert client.get(url + "/json").json()["paths"] == manual["paths"]
+        assert client.get(url + "/regions").status_code == 404
     assert client.delete(url).is_success
