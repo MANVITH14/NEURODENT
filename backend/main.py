@@ -19,6 +19,7 @@ from backend.database import Base, engine, database, User, Study, Artifact
 from utils.image import decode, png, CFG
 from utils.geometry import describe
 from utils.wisdom import projected_gap
+from models.molars import MolarPredictor
 from reports.render import layers, exports
 from reports.overview import metrics
 
@@ -40,6 +41,9 @@ async def lifespan(app):
     Base.metadata.create_all(engine)
     cv2.setNumThreads(1)
     app.state.model = None
+    weights = Path("weights/molars.onnx")
+    app.state.molars = MolarPredictor(weights) if weights.is_file() else None
+    log.info("Third molar model: %s", getattr(app.state.molars, "version", "none"))
     if Path("weights/canal.pt").is_file():
         from models.predict import Predictor
 
@@ -94,6 +98,7 @@ def model_status():
     return {
         "version": getattr(app.state.model, "version", None),
         "ready": app.state.model is not None,
+        "wisdom_model": getattr(app.state.molars, "version", None),
         "landmarks": getattr(app.state.model, "pose", None) is not None,
     }
 
@@ -134,6 +139,7 @@ def profile(user=Depends(current)):
         name=user.name,
         labels=CFG["labels"],
         version=getattr(app.state.model, "version", None),
+        wisdom_model=getattr(app.state.molars, "version", None),
     )
 
 
@@ -261,6 +267,34 @@ class Analysis(BaseModel):
     marks: list[Mark] = Field(default_factory=list, max_length=100)
 
 
+def measure_teeth(
+    im: np.ndarray, mask: np.ndarray, previous: dict, detect: bool
+) -> dict:
+    """Replace automatic candidates only. Recompute every distance from the current mask."""
+    model = app.state.molars
+    teeth = {t["side"]: t for t in previous.get("wisdom", [])}
+    metadata = {
+        k: previous[k] for k in ("wisdom_model", "tooth_seconds") if k in previous
+    }
+    if detect and model is not None:
+        start = time.perf_counter()
+        candidates = model(im)
+        metadata = dict(
+            wisdom_model=model.version,
+            tooth_seconds=round(time.perf_counter() - start, 3),
+        )
+        teeth = {
+            side: t for side, t in teeth.items() if t.get("source") != "AI candidate"
+        }
+        for candidate in candidates:
+            teeth.setdefault(candidate["side"], candidate)
+    measured = []
+    for item in teeth.values():
+        gap = projected_gap(mask, item["outline"])
+        measured.append(dict(item, **gap, source=item.get("source", "Manual")))
+    return dict(metadata, wisdom=measured)
+
+
 @app.post("/api/studies/{sid}/analyze")
 def analyze(data: Analysis, s=Depends(owned), db=Depends(database)):
     if not analysis_lock.acquire(False):
@@ -346,13 +380,13 @@ def analyze(data: Analysis, s=Depends(owned), db=Depends(database)):
             result["warning"] = (
                 "Experimental 2D canal estimate. Boundaries and widths are image-derived. The nerve itself is not visible."
             )
-        result["wisdom"] = [
-            dict(
-                projected_gap(mask, item["outline"]),
-                source=item.get("source", "Manual"),
+        result.update(
+            measure_teeth(im, mask, s.result or {}, detect=data.polygons is None)
+        )
+        if data.polygons is None and "tooth_seconds" in result:
+            result["inference_seconds"] = round(
+                result["inference_seconds"] + result["tooth_seconds"], 3
             )
-            for item in (s.result or {}).get("wisdom", [])
-        ]
         return save_analysis(db, s, im, mask, sk, result)
     except ValueError as e:
         raise HTTPException(422, str(e))
@@ -370,13 +404,19 @@ class ReportSettings(BaseModel):
     imported: list[Tooth] = Field(default_factory=list, max_length=2)
 
 
+class DetectTeeth(BaseModel):
+    detect: Literal[True]
+
+
 class RemoveTooth(BaseModel):
     remove: Literal["image left", "image right"]
 
 
 @app.post("/api/studies/{sid}/wisdom")
 def wisdom(
-    data: Tooth | RemoveTooth | ReportSettings, s=Depends(owned), db=Depends(database)
+    data: Tooth | RemoveTooth | ReportSettings | DetectTeeth,
+    s=Depends(owned),
+    db=Depends(database),
 ):
     if not analysis_lock.acquire(False):
         raise HTTPException(409, "Analysis in progress. Retry shortly.")
@@ -394,6 +434,12 @@ def wisdom(
             return cv2.imdecode(np.frombuffer(artifact.data, np.uint8), 0)
 
         mask = read("mask")
+        if isinstance(data, DetectTeeth):
+            if app.state.molars is None:
+                raise HTTPException(503, "Wisdom tooth model is unavailable.")
+            im = read("original")
+            result = dict(s.result, **measure_teeth(im, mask, s.result, detect=True))
+            return save_analysis(db, s, im, mask, read("skeleton"), result)
         teeth = {t["side"]: t for t in s.result.get("wisdom", [])}
         settings = {}
         if isinstance(data, ReportSettings):

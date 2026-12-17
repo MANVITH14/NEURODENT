@@ -4,7 +4,7 @@ Dental Nerve Mapping and Morphological Analysis Using Dental Panoramic X-ray (OP
 
 A research application for reviewing de-identified OPGs, annotating canal regions, training YOLO11 pose and Attention U-Net models and exporting image-plane measurements. The login illustration is decorative. It is never used for training or presented as a result.
 
-**AI analysis is available** with the included [experimental canal region model](docs/region-model.md). Its training used a supplemental public OPG dataset with region annotations. The supplied Drive sample has tooth labels. The model localizes candidate regions, then image processing estimates the canal path and projected measurements. No expert-validated nerve contours or automatic foramen landmarks are included.
+**AI analysis is available** with the included [experimental canal region model](docs/region-model.md). Its training used a supplemental public OPG dataset with region annotations. The [lower wisdom tooth segmenter](docs/third-molars.md) uses the supplied D2 tooth labels to estimate third molar outlines automatically and measure their projected gaps to the canal. The model localizes candidate regions, then image processing estimates the canal path and projected measurements. No expert-validated nerve contours or automatic foramen landmarks are included.
 
 An OPG depicts a projected bony canal with variable visibility and magnification. Even a validated canal mask would not establish the precise nerve location. This software has no clinical validation. Do not use it for diagnosis, treatment, risk stratification or surgery.
 

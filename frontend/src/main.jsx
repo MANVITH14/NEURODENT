@@ -143,7 +143,7 @@ function App() {
               {
                 {
                   "Help center":
-                    "Create an account with your email and a unique password, then upload a de-identified panoramic X-ray. Review the image or outline a canal manually. Run AI analysis to estimate the bony canal. Review the regions and the traced margins against the original before measuring. For account recovery, contact your local project administrator with your registered email.",
+                    "Create an account with your email and a unique password, then upload a de-identified panoramic X-ray. Review the image or outline a canal manually. Run AI analysis to estimate the bony canal and lower wisdom teeth. The report shows the shortest projected gaps. Review the regions and the traced margins against the original before measuring. For account recovery, contact your local project administrator with your registered email.",
                   Privacy:
                     "Study images, measurements, annotations and reports are stored on this server under your account until you delete the study. Upload only de-identified scans you are authorized to use. Authentication uses an HTTP-only session cookie.",
                   "Terms of use":
@@ -561,7 +561,17 @@ function Viewer({ item: s, I, run, busy, user, back }) {
       return;
     }
     if (e.target.dataset.handle) {
-      vertex.current = e.target.dataset.handle.split(",").map(Number);
+      // On small screens adjacent handles can overlap. Prefer the closest center.
+      let best = Infinity;
+      polygons.forEach((poly, i) =>
+        poly.forEach(([x, y], j) => {
+          const d = (x - p[0]) ** 2 + (y - p[1]) ** 2;
+          if (d < best) {
+            vertex.current = [i, j];
+            best = d;
+          }
+        }),
+      );
       e.currentTarget.setPointerCapture(e.pointerId);
     } else if (mode === "Canal") T([...pts, p]);
     else if (edit) K([...marks, { name: mode, xy: p }]);
@@ -645,6 +655,7 @@ function Viewer({ item: s, I, run, busy, user, back }) {
           <StudyReport
             key={revision}
             study={s}
+            wisdomModel={user.wisdom_model}
             source={source}
             save={updateReport}
             busy={busy || !!(pts.length || marks.length || polygons.length)}
@@ -939,7 +950,7 @@ function Viewer({ item: s, I, run, busy, user, back }) {
                   <strong>Wisdom tooth to canal · 2D</strong>
                   {gaps.map((g) => (
                     <div key={g.side} className="gap-value">
-                      {g.side} ·{" "}
+                      {g.side} · {g.source || "Manual"} ·{" "}
                       <strong>
                         {g.distance_px == null
                           ? "No trace"
@@ -1189,9 +1200,11 @@ function Viewer({ item: s, I, run, busy, user, back }) {
           )}
           {user.version ? (
             <p>
-              Experimental mandibular canal mapping. The OPG shows a bony canal,
-              not the nerve itself. Verify every trace. Measurements use image
-              pixels.
+              {user.wisdom_model
+                ? "AI estimates the mandibular canals and lower wisdom teeth, then measures each projected gap."
+                : "Automatic tooth detection is unavailable on this server."}{" "}
+              Verify tooth identity and canal coverage. The nerve itself is not
+              visible on the OPG.
             </p>
           ) : (
             <p>

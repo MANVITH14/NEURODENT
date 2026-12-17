@@ -34,7 +34,7 @@ def tooth_label(r, side):
 
 def distance(r, gap):
     if not gap:
-        return "Outline needed"
+        return "No candidate" if r.get("wisdom_model") else "Outline needed"
     if gap["distance_px"] is None:
         return "Trace needed"
     if gap["distance_px"] == 0:
@@ -256,7 +256,19 @@ def overview(im, annotated, imgs, r, code, date):
         picture(Image.fromarray(rgb), x + 2, 708, 348, 146)
         if key == "teeth" and not gaps:
             box(x + 49, 766, 254, 32, NAVY)
-            text(x + 176, 782, "Awaiting tooth outlines", 16, "white", True, "mm")
+            text(
+                x + 176,
+                782,
+                (
+                    "No accepted candidates"
+                    if r.get("wisdom_model")
+                    else "Awaiting tooth outlines"
+                ),
+                16,
+                "white",
+                True,
+                "mm",
+            )
     rows = r["bilateral"]
     unit = rows[0]["unit"]
     panel(16, 868, 1080, 200, "Morphological analysis   /   2D projection")
@@ -309,7 +321,7 @@ def overview(im, annotated, imgs, r, code, date):
                 else (
                     gaps[side].get("source", "Manual")
                     if side in gaps
-                    else "Not outlined"
+                    else ("Unconfirmed" if r.get("wisdom_model") else "Not outlined")
                 )
             )
             text(1128, y, label, 17, INK, True, limit=274)
@@ -367,9 +379,9 @@ def overview(im, annotated, imgs, r, code, date):
     text(1128, 936, "Clinical risk undetermined", 22, NAVY, True)
     for i, t in enumerate(
         [
-            "Overlap on a 2D image cannot establish",
-            "nerve contact. Verify root outlines and",
-            "canal position with a dental radiologist.",
+            "Confirm tooth identity and root outlines",
+            "with a dental radiologist. 2D overlap",
+            "cannot establish nerve contact.",
         ]
     ):
         text(1128, 977 + i * 29, t, 18)

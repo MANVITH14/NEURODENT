@@ -142,6 +142,7 @@ function Sheet({ url, study, retry }) {
 
 export default function StudyReport({
   study,
+  wisdomModel,
   source,
   save,
   busy,
@@ -150,6 +151,9 @@ export default function StudyReport({
   retry,
 }) {
   const r = study.result;
+  const [detecting, setDetecting] = useState(false);
+  const needsDetection = wisdomModel && wisdomModel !== r.wisdom_model;
+  const teeth = r.wisdom || [];
   const [settings, show] = useState(!r.report_version);
   const [error, warn] = useState("");
   async function submit(e) {
@@ -182,6 +186,18 @@ export default function StudyReport({
           <ScanLine />
           Review tracing
         </button>
+        {wisdomModel && (
+          <button
+            className={needsDetection ? "detect-teeth" : ""}
+            disabled={busy}
+            onClick={() => {
+              setDetecting(true);
+              save({ detect: true });
+            }}
+          >
+            {detecting && busy ? "Detecting…" : "Detect wisdom teeth"}
+          </button>
+        )}
         <button onClick={outline} disabled={busy}>
           Outline tooth
         </button>
@@ -202,6 +218,48 @@ export default function StudyReport({
           </>
         )}
       </div>
+      {needsDetection && (
+        <div className="tooth-notice">
+          Select <b>Detect wisdom teeth</b> to measure gaps on this saved scan.
+          Your canal trace and any manual or imported teeth will be kept.
+        </div>
+      )}
+      {r.wisdom_model && (
+        <div role="status" className="tooth-notice">
+          <div className="tooth-readings">
+            {["image left", "image right"].map((side, i) => {
+              const g = teeth.find((t) => t.side === side);
+              const label = r.bilateral?.[i]?.label || side;
+              return (
+                <span key={side}>
+                  <b>{label}</b> ·{" "}
+                  {g ? g.source || "Manual" : "No accepted candidate"}
+                  {g && (
+                    <strong>
+                      {g.distance_px == null
+                        ? "Canal trace needed"
+                        : g.distance_px === 0
+                          ? "0 px · Projected overlap"
+                          : g.distance_mm != null
+                            ? g.distance_mm.toFixed(2) +
+                              " mm · " +
+                              g.distance_px.toFixed(2) +
+                              " px"
+                            : g.distance_px.toFixed(2) + " px"}
+                    </strong>
+                  )}
+                </span>
+              );
+            })}
+          </div>
+          <small>
+            Verify each red outline and canal trace.{" "}
+            {teeth.length < 2 ? "Outline any missed tooth manually. " : ""}A
+            zero gap means the outlines overlap in the image. Actual nerve
+            contact cannot be determined.
+          </small>
+        </div>
+      )}
       {settings && (
         <form className="sheet-form" onSubmit={submit}>
           <label>

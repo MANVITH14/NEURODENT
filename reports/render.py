@@ -93,6 +93,8 @@ def exports(im: np.ndarray, imgs: dict, r: dict, code: str, date: str) -> dict:
             "wisdom_projection_status",
             "user_mm_per_px",
             "projected_gap_mm",
+            "tooth_source",
+            "tooth_model",
         ]
     )
     for i, p in enumerate(r["paths"], 1):
@@ -109,6 +111,10 @@ def exports(im: np.ndarray, imgs: dict, r: dict, code: str, date: str) -> dict:
                 gaps.get(p["side"], {}).get("status"),
                 r.get("mm_per_px"),
                 gaps.get(p["side"], {}).get("distance_mm"),
+                gaps.get(p["side"], {}).get(
+                    "source", "Manual" if p["side"] in gaps else ""
+                ),
+                gaps.get(p["side"], {}).get("tooth_model"),
             ]
         )
     stream = io.BytesIO()
@@ -248,7 +254,12 @@ def exports(im: np.ndarray, imgs: dict, r: dict, code: str, date: str) -> dict:
             )
             if distance == 0:
                 label += "   Projected overlap"
-            line(345 - i * 26, f"{side.capitalize()}    /    {label}", 12, True)
+            line(
+                345 - i * 26,
+                f"{side.capitalize()}    /    {label}    /    {item.get('source','Manual')}",
+                12,
+                True,
+            )
         line(
             253,
             "Minimum distance between the outlined tooth and same-side canal mask in the 2D image.",

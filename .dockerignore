@@ -24,3 +24,5 @@ deployment/*
 !weights/
 weights/*
 !weights/region.onnx
+
+!weights/molars.onnx

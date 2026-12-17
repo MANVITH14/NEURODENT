@@ -159,6 +159,22 @@ def test_canal_analysis(client):
     result = response.json()["result"]
     assert result["total_graph_length_px"] > 0
     assert result["area_px"] > 0
+    assert result["wisdom_model"] == info["wisdom_model"]
+    assert len({t["side"] for t in result["wisdom"]}) == len(result["wisdom"])
+    if os.getenv("EXPECT_WISDOM") == "1":
+        assert result["wisdom"] and any(
+            t["distance_px"] is not None for t in result["wisdom"]
+        )
+    for t in result["wisdom"]:
+        assert t["tooth_model"] == info["wisdom_model"]
+        assert t["source"] == "AI candidate"
+        assert t["status"] in ("no_trace", "overlap", "separated")
+        if t["status"] != "no_trace":
+            assert (
+                abs(np.linalg.norm(np.diff(t["segment"], axis=0)) - t["distance_px"])
+                < 0.001
+            )
+    assert client.get(url + "/json").json()["wisdom"] == result["wisdom"]
     if info["version"].startswith("OPG-region"):
         assert result["experimental"] and result["warning"]
         assert 1 <= len(result["regions"]) <= 2
@@ -173,7 +189,7 @@ def test_canal_analysis(client):
         )
         assert decoded.shape[:2] == (study["h"], study["w"]) and decoded.any()
     annotation = image.parent.parent / "ann" / (image.name + ".json")
-    teeth = []
+    teeth = result["wisdom"]
     if annotation.exists():
         for obj in json.loads(annotation.read_text())["objects"]:
             if obj["classTitle"] not in {"17", "32"}:
@@ -186,7 +202,7 @@ def test_canal_analysis(client):
             measured = response.json()["result"]
             assert measured["paths"] == result["paths"]
             teeth = measured["wisdom"]
-            gap = teeth[-1]
+            gap = next(t for t in teeth if t["outline"] == outline)
             assert gap["distance_px"] >= 0
             assert (
                 abs(
@@ -213,6 +229,9 @@ def test_canal_analysis(client):
     assert report["bilateral"][0]["label"] == "Patient right"
     assert report["bilateral"][0]["unit"] == "mm"
     assert all(t["source"] == "Imported" for t in report["wisdom"])
+    refreshed = client.post(url + "/wisdom", json={"detect": True}).json()["result"]
+    assert refreshed["paths"] == result["paths"]
+    assert refreshed["wisdom"] == report["wisdom"]
     assert (
         client.post(url + "/wisdom", json=dict(settings, mm_per_px=-1)).status_code
         == 422

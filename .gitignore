@@ -26,3 +26,5 @@ private/
 *.zip
 *.sqlite*
 *.pem
+
+!weights/molars.onnx
