@@ -473,6 +473,45 @@ function Viewer({ item: s, I, run, busy, user, back }) {
   const [retry, refresh] = state(0);
   const [refining, refine] = state(false);
   const vertex = useRef(null);
+  const [tooth, setTooth] = state(null);
+  const [placing, setPlacing] = state(false);
+  const gaps = res?.wisdom || [];
+  function finishTooth() {
+    setTooth(null);
+    resultPanel.current?.scrollIntoView({ block: "start" });
+    setPlacing(false);
+    L("overlay");
+    resetView();
+  }
+  function saveTooth(remove) {
+    const side =
+      remove ||
+      (tooth[0][0] < Math.floor(s.w / 2) ? "image left" : "image right");
+    if (
+      gaps.some((g) => g.side === side) &&
+      !confirm(
+        (remove ? "Remove" : "Replace") +
+          " the saved tooth outline on " +
+          side +
+          "?",
+      )
+    )
+      return;
+    run(async () => {
+      const updated = await api(
+        "studies/" + s.id + "/wisdom",
+        remove
+          ? { remove }
+          : {
+              outline: tooth,
+            },
+      );
+      I(updated);
+      R(revision + 1);
+      finishTooth();
+      fail("");
+    });
+  }
   function resetView() {
     P([0, 0]);
     Z(1);
@@ -494,6 +533,10 @@ function Viewer({ item: s, I, run, busy, user, back }) {
   function point(e) {
     if (busy || !e.isPrimary) return;
     const p = coordinates(e);
+    if (placing) {
+      if (tooth.length < 256) setTooth([...tooth, p]);
+      return;
+    }
     if (e.target.dataset.handle) {
       vertex.current = e.target.dataset.handle.split(",").map(Number);
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -520,6 +563,7 @@ function Viewer({ item: s, I, run, busy, user, back }) {
     M("Pan");
     L(refining ? "overlay" : "original");
     refine(!refining);
+    resultPanel.current?.scrollIntoView({ block: "start" });
     resetView();
   }
   function analyze(auto) {
@@ -654,7 +698,7 @@ function Viewer({ item: s, I, run, busy, user, back }) {
               )}
               <svg
                 className="absolute inset-0 w-full h-full touch-none"
-                style={{ cursor: edit ? "crosshair" : "grab" }}
+                style={{ cursor: edit || placing ? "crosshair" : "grab" }}
                 viewBox={"0 0 " + s.w + " " + s.h}
                 preserveAspectRatio="none"
                 onPointerDown={point}
@@ -715,6 +759,63 @@ function Viewer({ item: s, I, run, busy, user, back }) {
                       ))}
                   </g>
                 )}
+                {tooth && (
+                  <g pointerEvents="none">
+                    <polygon
+                      points={tooth.join(" ")}
+                      fill="#febe261c"
+                      stroke="#ffbe26"
+                      strokeWidth="2"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    {tooth.map(([x, y], i) => (
+                      <circle
+                        key={i}
+                        cx={x}
+                        cy={y}
+                        r={s.w / (165 * z)}
+                        fill="gold"
+                        stroke="#111"
+                        strokeWidth="1"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    ))}
+                  </g>
+                )}
+                {layer === "overlay" &&
+                  !tooth &&
+                  gaps.map((g) => (
+                    <g key={g.side} opacity={o / 100} pointerEvents="none">
+                      <polygon
+                        points={g.outline.join(" ")}
+                        fill="none"
+                        stroke="#ffc000"
+                        strokeWidth="1.6"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                      {g.segment && (
+                        <polyline
+                          points={g.segment.join(" ")}
+                          stroke="#ff5cee"
+                          strokeWidth="3"
+                          vectorEffect="non-scaling-stroke"
+                          strokeLinecap="round"
+                        />
+                      )}
+                      {g.segment?.map(([x, y], i) => (
+                        <circle
+                          key={i}
+                          cx={x}
+                          cy={y}
+                          r={s.w / (150 * z)}
+                          fill="#ff5cee"
+                          stroke="#32122c"
+                          strokeWidth="1"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      ))}
+                    </g>
+                  ))}
                 {[...polygons, pts].map((a, i) => (
                   <polygon
                     key={i}
@@ -761,67 +862,159 @@ function Viewer({ item: s, I, run, busy, user, back }) {
           )}
           {res && (
             <div className="result-panel">
-              {!refining && (
-                <>
-                  <small>
-                    {
-                      {
-                        overlay: "Green centerline · Blue canal mask",
-                        path: "Green centerline",
-                        regions:
-                          "Amber regions show approximate canal locations.",
-                        mask: "White pixels show the canal mask.",
-                        skeleton: "White pixels show the skeleton.",
-                        landmarks: "Numbered landmark positions",
-                        original: "Original X-ray",
-                      }[layer]
-                    }
-                  </small>
-                  <div className="flex flex-wrap gap-2 my-3">
-                    {[
-                      "overlay",
-                      "original",
-                      "path",
-                      ...(res.regions ? ["regions"] : []),
-                      "mask",
-                      "skeleton",
-                      ...(res.marks.length ? ["landmarks"] : []),
-                    ].map((k) => (
-                      <button
-                        key={k}
-                        aria-pressed={layer === k}
-                        onClick={() => {
-                          L(k);
-                          if (!o) O(100);
-                        }}
-                      >
-                        {k === "regions" ? "AI regions" : k}
-                      </button>
-                    ))}
+              {tooth && (
+                <div>
+                  <strong>Outline one lower wisdom tooth</strong>
+                  <p>
+                    Tap around the crown and all roots. The last point connects
+                    to the first automatically. Switch to Pan to move the X-ray.
+                  </p>
+                  <div className="flex gap-2 flex-wrap my-2">
+                    <button
+                      disabled={busy}
+                      onClick={() => setPlacing(!placing)}
+                    >
+                      {placing ? "Switch to pan" : "Resume drawing"}
+                    </button>
+                    <button
+                      disabled={busy || !tooth.length}
+                      onClick={() => setTooth(tooth.slice(0, -1))}
+                    >
+                      Undo point
+                    </button>
+                    <button disabled={busy} onClick={finishTooth}>
+                      Cancel
+                    </button>
                   </div>
-                </>
-              )}
-              {!refining && (
-                <div className="my-3">
-                  {res.paths.slice(0, 2).map((path, i) => (
-                    <div key={i} className="text-sm mb-2">
-                      <strong>
-                        Path {i + 1} · {path.side}
-                      </strong>
-                      <br />
-                      {path.length.toFixed(1)} px long ·{" "}
-                      {path.metrics.mean_diameter_px.toFixed(1)} px mean width
-                    </div>
-                  ))}
-                  {res.paths.length > 2 && (
-                    <small>See all {res.paths.length} paths below.</small>
-                  )}
+                  <button
+                    aria-pressed="true"
+                    disabled={busy || tooth.length < 3}
+                    onClick={() => saveTooth()}
+                  >
+                    {busy ? "Measuring…" : "Measure gap"} · {tooth.length}{" "}
+                    points
+                  </button>
                 </div>
               )}
-              {!!res.outlines?.length && (
-                <button disabled={busy} onClick={toggleRefinement}>
-                  {refining ? "Cancel edits" : "Refine trace"}
-                </button>
+              {!refining && !tooth && !!gaps.length && (
+                <div className="my-3" role="status">
+                  <strong>Wisdom tooth to canal · 2D</strong>
+                  {gaps.map((g) => (
+                    <div key={g.side} className="gap-value">
+                      {g.side} ·{" "}
+                      <strong>
+                        {g.distance_px == null
+                          ? "No trace"
+                          : g.distance_px.toFixed(2) + " px"}
+                      </strong>
+                      {g.status === "overlap" ? " · Projected overlap" : ""}
+                      <button
+                        disabled={busy}
+                        aria-label={"Remove tooth on " + g.side}
+                        onClick={() => saveTooth(g.side)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  ))}
+                  <small>
+                    Gold tooth outline · Pink gap or overlap point. Check the
+                    roots and full canal trace. A 2D image cannot confirm nerve
+                    contact or true clearance.
+                  </small>
+                </div>
+              )}
+              {!tooth && (
+                <>
+                  {!refining && (
+                    <>
+                      <small>
+                        {
+                          {
+                            overlay: "Green centerline · Blue canal mask",
+                            path: "Green centerline",
+                            regions:
+                              "Amber regions show approximate canal locations.",
+                            mask: "White pixels show the canal mask.",
+                            skeleton: "White pixels show the skeleton.",
+                            landmarks: "Numbered landmark positions",
+                            original: "Original X-ray",
+                          }[layer]
+                        }
+                      </small>
+                      <div className="flex flex-wrap gap-2 my-3">
+                        {[
+                          "overlay",
+                          "original",
+                          "path",
+                          ...(res.regions ? ["regions"] : []),
+                          "mask",
+                          "skeleton",
+                          ...(res.marks.length ? ["landmarks"] : []),
+                        ].map((k) => (
+                          <button
+                            key={k}
+                            aria-pressed={layer === k}
+                            onClick={() => {
+                              L(k);
+                              if (!o) O(100);
+                            }}
+                          >
+                            {k === "regions" ? "AI regions" : k}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                  {!refining && (
+                    <div className="my-3">
+                      {res.paths.slice(0, 2).map((path, i) => (
+                        <div key={i} className="text-sm mb-2">
+                          <strong>
+                            Path {i + 1} · {path.side}
+                          </strong>
+                          <br />
+                          {path.length.toFixed(1)} px long ·{" "}
+                          {path.metrics.mean_diameter_px.toFixed(1)} px mean
+                          width
+                        </div>
+                      ))}
+                      {res.paths.length > 2 && (
+                        <small>See all {res.paths.length} paths below.</small>
+                      )}
+                    </div>
+                  )}
+                  {!!res.outlines?.length && (
+                    <button disabled={busy} onClick={toggleRefinement}>
+                      {refining ? "Cancel edits" : "Refine trace"}
+                    </button>
+                  )}
+                  {!refining && (
+                    <div className="my-3">
+                      <button
+                        disabled={
+                          busy ||
+                          !!(pts.length || polygons.length || marks.length)
+                        }
+                        onClick={() => {
+                          M("Pan");
+                          L("original");
+                          setTooth([]);
+                          setPlacing(true);
+                          resultPanel.current?.scrollIntoView({
+                            block: "start",
+                          });
+                        }}
+                      >
+                        Outline wisdom tooth
+                      </button>
+                      <small className="block mt-2">
+                        Measure the shortest projected gap to the same-side
+                        canal mask in pixels. Verify the canal trace first.
+                      </small>
+                    </div>
+                  )}
+                </>
               )}
               {refining && (
                 <>
@@ -940,7 +1133,7 @@ function Viewer({ item: s, I, run, busy, user, back }) {
           <h2>Analysis</h2>
           <button
             className="primary"
-            disabled={busy || refining || !user.version}
+            disabled={busy || !!tooth || refining || !user.version}
             onClick={() => analyze(true)}
           >
             <Activity />
@@ -963,62 +1156,64 @@ function Viewer({ item: s, I, run, busy, user, back }) {
               This server has no active model. Manual analysis is available.
             </p>
           )}
-          <label>
-            Manual annotation
-            <select
-              className="input"
-              value={mode}
-              onChange={(e) => M(e.target.value)}
-            >
-              {["Pan", "Canal", ...user.labels].map((k) => (
-                <option key={k}>{k}</option>
-              ))}
-            </select>
-          </label>
-          <p>
-            {mode === "Pan"
-              ? "Drag to pan. Select Canal to outline a region."
-              : mode === "Canal"
-                ? "Click around the canal boundary, then close the polygon."
-                : "Click to place a landmark."}
-          </p>
-          <div className="flex flex-wrap gap-4 my-4">
+          <fieldset disabled={!!tooth || busy}>
+            <label>
+              Manual annotation
+              <select
+                className="input"
+                value={mode}
+                onChange={(e) => M(e.target.value)}
+              >
+                {["Pan", "Canal", ...user.labels].map((k) => (
+                  <option key={k}>{k}</option>
+                ))}
+              </select>
+            </label>
+            <p>
+              {mode === "Pan"
+                ? "Drag to pan. Select Canal to outline a region."
+                : mode === "Canal"
+                  ? "Click around the canal boundary, then close the polygon."
+                  : "Click to place a landmark."}
+            </p>
+            <div className="flex flex-wrap gap-4 my-4">
+              <button
+                disabled={pts.length < 3}
+                onClick={() => {
+                  G([...polygons, pts]);
+                  T([]);
+                }}
+              >
+                Close polygon
+              </button>
+              <button
+                onClick={() =>
+                  pts.length
+                    ? T(pts.slice(0, -1))
+                    : marks.length
+                      ? K(marks.slice(0, -1))
+                      : G(polygons.slice(0, -1))
+                }
+              >
+                Undo
+              </button>
+            </div>
+            <p>
+              {polygons.length} regions · {pts.length} vertices · {marks.length}{" "}
+              landmarks
+            </p>
             <button
-              disabled={pts.length < 3}
-              onClick={() => {
-                G([...polygons, pts]);
-                T([]);
-              }}
-            >
-              Close polygon
-            </button>
-            <button
-              onClick={() =>
-                pts.length
-                  ? T(pts.slice(0, -1))
-                  : marks.length
-                    ? K(marks.slice(0, -1))
-                    : G(polygons.slice(0, -1))
+              className="primary"
+              disabled={
+                busy ||
+                (!polygons.length && !pts.length) ||
+                (pts.length > 0 && pts.length < 3)
               }
+              onClick={() => analyze(false)}
             >
-              Undo
+              Measure tracing
             </button>
-          </div>
-          <p>
-            {polygons.length} regions · {pts.length} vertices · {marks.length}{" "}
-            landmarks
-          </p>
-          <button
-            className="primary"
-            disabled={
-              busy ||
-              (!polygons.length && !pts.length) ||
-              (pts.length > 0 && pts.length < 3)
-            }
-            onClick={() => analyze(false)}
-          >
-            Measure tracing
-          </button>
+          </fieldset>
           {res && (
             <>
               <h2 className="mt-8">Exports</h2>

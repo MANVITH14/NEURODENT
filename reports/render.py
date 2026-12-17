@@ -18,6 +18,17 @@ def layers(im: np.ndarray, mask: np.ndarray, sk: np.ndarray, r: dict) -> dict:
     canvas[mask > 0] = (255, 130, 12, 140)
     draw_paths(canvas, r, w)
     draw_marks(canvas, r, w)
+    for item in r.get("wisdom", []):
+        width = max(2, w // 550)
+        cv2.polylines(
+            canvas, [np.int32(item["outline"])], True, (0, 192, 255, 255), width
+        )
+        if item["segment"]:
+            a, b = map(tuple, item["segment"])
+            color = (238, 92, 255, 255)
+            cv2.line(canvas, a, b, color, width)
+            for point in (a, b):
+                cv2.circle(canvas, point, width * 2, color, -1)
     result["overlay"] = png(canvas)
     if r.get("regions"):
         canvas.fill(0)
@@ -73,6 +84,7 @@ def composite(im: np.ndarray, data: bytes) -> np.ndarray:
 def exports(im: np.ndarray, imgs: dict, r: dict, code: str, date: str) -> dict:
     csvfile = io.StringIO()
     writer = csv.writer(csvfile)
+    gaps = {t["side"]: t for t in r.get("wisdom", [])}
     writer.writerow(
         [
             "path",
@@ -82,6 +94,8 @@ def exports(im: np.ndarray, imgs: dict, r: dict, code: str, date: str) -> dict:
             "source",
             "method",
             "warning",
+            "same_side_wisdom_to_canal_2d_px",
+            "wisdom_projection_status",
         ]
     )
     for i, p in enumerate(r["paths"], 1):
@@ -94,6 +108,8 @@ def exports(im: np.ndarray, imgs: dict, r: dict, code: str, date: str) -> dict:
                 r["source"],
                 r.get("method", ""),
                 r.get("warning", ""),
+                gaps.get(p["side"], {}).get("distance_px"),
+                gaps.get(p["side"], {}).get("status"),
             ]
         )
     stream = io.BytesIO()
@@ -202,6 +218,49 @@ def exports(im: np.ndarray, imgs: dict, r: dict, code: str, date: str) -> dict:
             178, f"Mean foreground probability before closing   {r['mean_probability']}"
         )
     doc.showPage()
+    if gaps:
+        header("Lower wisdom teeth and mandibular canal")
+        preview = cv2.imdecode(np.frombuffer(originals["overlay"], np.uint8), 1)
+        scale = min(1, 1500 / im.shape[1])
+        preview = cv2.resize(
+            preview, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA
+        )
+        doc.drawImage(
+            ImageReader(io.BytesIO(png(preview))),
+            38,
+            413,
+            518,
+            305,
+            preserveAspectRatio=True,
+        )
+        line(
+            395,
+            "Gold   Manual tooth outline       Pink   Shortest projected gap or overlap point",
+            10,
+        )
+        for i, (side, item) in enumerate(sorted(gaps.items())):
+            distance = item["distance_px"]
+            label = (
+                "No traced canal on this side"
+                if distance is None
+                else f"{distance:.2f} px"
+            )
+            if distance == 0:
+                label += "   Projected overlap"
+            line(345 - i * 26, f"{side.capitalize()}    /    {label}", 12, True)
+        line(
+            253,
+            "Minimum distance between the outlined tooth and same-side canal mask in the 2D image.",
+        )
+        line(
+            230,
+            "Check the full root outline and canal coverage. Partial traces can overestimate separation.",
+        )
+        line(
+            207,
+            "Projected overlap cannot establish contact. Actual nerve clearance cannot be inferred.",
+        )
+        doc.showPage()
     header("Measurements and landmarks")
     lines = []
     for i, m in enumerate(r["marks"], 1):

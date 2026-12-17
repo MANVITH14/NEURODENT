@@ -172,18 +172,47 @@ def test_canal_analysis(client):
             cv2.IMREAD_UNCHANGED,
         )
         assert decoded.shape[:2] == (study["h"], study["w"]) and decoded.any()
+    annotation = image.parent.parent / "ann" / (image.name + ".json")
+    teeth = []
+    if annotation.exists():
+        for obj in json.loads(annotation.read_text())["objects"]:
+            if obj["classTitle"] not in {"17", "32"}:
+                continue
+            outline = obj["points"]["exterior"]
+            if outline[-1] == outline[0]:
+                outline = outline[:-1]
+            response = client.post(url + "/wisdom", json={"outline": outline})
+            assert response.is_success, response.text
+            measured = response.json()["result"]
+            assert measured["paths"] == result["paths"]
+            teeth = measured["wisdom"]
+            gap = teeth[-1]
+            assert gap["distance_px"] >= 0
+            assert (
+                abs(
+                    np.linalg.norm(np.diff(gap["segment"], axis=0)) - gap["distance_px"]
+                )
+                < 0.001
+            )
+            assert client.get(url + "/json").json()["wisdom"] == teeth
+            assert "same_side_wisdom_to_canal_2d_px" in client.get(url + "/csv").text
     if result.get("experimental"):
         outlines = result["outlines"]
         assert len(outlines) == len(result["regions"])
         assert all(
             0 <= x < study["w"] and 0 <= y < study["h"]
-            for poly in outlines for x, y in poly
+            for poly in outlines
+            for x, y in poly
         )
         outlines[0][0][1] = max(0, outlines[0][0][1] - 3)
         revised = client.post(url + "/analyze", json={"polygons": outlines})
         assert revised.is_success
         manual = revised.json()["result"]
+        assert len(manual["wisdom"]) == len(teeth)
         assert manual["source"] == "Manual" and manual["outlines"] == outlines
         assert client.get(url + "/json").json()["paths"] == manual["paths"]
         assert client.get(url + "/regions").status_code == 404
+        if teeth:
+            response = client.post(url + "/wisdom", json={"remove": teeth[0]["side"]})
+            assert len(response.json()["result"]["wisdom"]) == len(teeth) - 1
     assert client.delete(url).is_success

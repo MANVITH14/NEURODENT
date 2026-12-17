@@ -1,5 +1,6 @@
 import json, logging, os, time, secrets
 from collections import defaultdict, deque
+from typing import Literal
 from threading import Lock
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,6 +18,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from backend.database import Base, engine, database, User, Study, Artifact
 from utils.image import decode, png, CFG
 from utils.geometry import describe
+from utils.wisdom import projected_gap
 from reports.render import layers, exports
 
 SECRET = os.getenv("JWT_SECRET", secrets.token_hex(48))
@@ -341,25 +343,74 @@ def analyze(data: Analysis, s=Depends(owned), db=Depends(database)):
             result["warning"] = (
                 "Experimental 2D canal estimate. Boundaries and widths are image-derived. The nerve itself is not visible."
             )
-        imgs = layers(im, mask, sk, result)
-        del mask, sk
-        files = exports(im, imgs, result, s.code, s.date)
-        files.update(imgs)
-        if s.annotation:
-            files["annotation"] = json.dumps(s.annotation).encode()
-        db.query(Artifact).filter(
-            Artifact.study == s.id, Artifact.name != "original"
-        ).delete()
-        for name, blob in files.items():
-            db.add(Artifact(study=s.id, name=name, data=blob))
-        s.result = result
-        db.commit()
-        log.info("Completed %s analysis", source)
-        return s.public()
+        result["wisdom"] = [
+            projected_gap(mask, item["outline"])
+            for item in (s.result or {}).get("wisdom", [])
+        ]
+        return save_analysis(db, s, im, mask, sk, result)
     except ValueError as e:
         raise HTTPException(422, str(e))
     finally:
         analysis_lock.release()
+
+
+class Tooth(BaseModel):
+    outline: list[tuple[int, int]] = Field(min_length=3, max_length=256)
+
+
+class RemoveTooth(BaseModel):
+    remove: Literal["image left", "image right"]
+
+
+@app.post("/api/studies/{sid}/wisdom")
+def wisdom(data: Tooth | RemoveTooth, s=Depends(owned), db=Depends(database)):
+    if not analysis_lock.acquire(False):
+        raise HTTPException(409, "Analysis in progress. Retry shortly.")
+    try:
+        db.refresh(s)
+        if not s.result:
+            raise HTTPException(409, "Measure the canal first.")
+
+        def read(name):
+            artifact = db.get(Artifact, (s.id, name))
+            if artifact is None:
+                raise HTTPException(
+                    409, "Missing analysis files. Analyze the study again."
+                )
+            return cv2.imdecode(np.frombuffer(artifact.data, np.uint8), 0)
+
+        mask = read("mask")
+        teeth = {t["side"]: t for t in s.result.get("wisdom", [])}
+        if isinstance(data, RemoveTooth):
+            teeth.pop(data.remove, None)
+        else:
+            gap = projected_gap(mask, data.outline)
+            if gap["status"] == "no_trace":
+                raise ValueError("No canal trace on this image side. Trace it first.")
+            teeth[gap["side"]] = gap
+        result = dict(s.result, wisdom=list(teeth.values()))
+        return save_analysis(db, s, read("original"), mask, read("skeleton"), result)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    finally:
+        analysis_lock.release()
+
+
+def save_analysis(db, s, im, mask, sk, result):
+    imgs = layers(im, mask, sk, result)
+    files = exports(im, imgs, result, s.code, s.date)
+    files.update(imgs)
+    if s.annotation:
+        files["annotation"] = json.dumps(s.annotation).encode()
+    db.query(Artifact).filter(
+        Artifact.study == s.id, Artifact.name != "original"
+    ).delete()
+    for name, blob in files.items():
+        db.add(Artifact(study=s.id, name=name, data=blob))
+    s.result = result
+    db.commit()
+    log.info("Saved %s analysis", result["source"])
+    return s.public()
 
 
 @app.get("/api/studies/{sid}/{name}")

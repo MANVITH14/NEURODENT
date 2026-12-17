@@ -63,3 +63,11 @@ Interactive OpenAPI is at /docs and the specification is at /openapi.json. Send 
 | DELETE /api/studies/{sid} | Delete owned study and associated artifacts |
 
 Errors include 401 for expired sessions, 404 for missing or unowned studies, 409 for a busy analyzer, 413 for oversized files, 422 for invalid inputs, 429 for rate limiting and 503 for missing weights.
+
+## Lower wisdom tooth to canal distance
+
+After analysis, verify that the canal trace covers the area beneath the roots. Choose **Outline wisdom tooth**. Zoom in, switch to Pan to reposition, then resume drawing. Tap around one lower third molar, including all roots, in perimeter order. Choose **Measure gap**. Repeat for the other side. The gold outline is manual. Pink marks the nearest pair of pixels or a representative overlap point. The trash icon beside each measurement removes that outline. Reanalyzing the canal automatically recalculates saved distances.
+
+POST `/api/studies/{sid}/wisdom` with `outline` containing 3–256 distinct [x,y] vertices in original image pixels. The server stores one tooth per image half. To remove one, send `remove` with value `image left` or `image right`. The returned study includes `result.wisdom` with outline, side, status, distance_px and segment. CSV repeats the same image-side gap for each path on that side.
+
+The distance is the minimum Euclidean separation between occupied pixel centers of the filled tooth and same-half canal mask. Shared pixels yield zero. A missing trace prevents a new measurement and returns null on recalculation. Missing or inaccurate canal segments and magnification can distort the result. Image sides describe the screen. OPGs cannot establish true 3D IAN clearance or physical contact. Do not use these research measurements to plan treatment.
