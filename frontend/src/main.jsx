@@ -1,3 +1,4 @@
+import StudyReport from "./StudyReport";
 import React, { useState as state, useEffect as effect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -469,6 +470,25 @@ function Viewer({ item: s, I, run, busy, user, back }) {
     source = (k) => url + k + "?v=" + revision + "&retry=" + retry,
     edit = mode !== "Pan";
   const resultPanel = useRef(null);
+  const reportPanel = useRef(null);
+  function viewTracing() {
+    resultPanel.current?.scrollIntoView({ block: "start" });
+  }
+  function startTooth() {
+    M("Pan");
+    L("original");
+    setTooth([]);
+    setPlacing(true);
+    viewTracing();
+  }
+  function updateReport(settings) {
+    run(async () => {
+      I(await api("studies/" + s.id + "/wisdom", settings));
+      R(revision + 1);
+      L("overlay");
+      fail("");
+    });
+  }
   const [failed, fail] = state("");
   const [retry, refresh] = state(0);
   const [refining, refine] = state(false);
@@ -520,7 +540,10 @@ function Viewer({ item: s, I, run, busy, user, back }) {
     O(100);
   }
   effect(() => {
-    if (res) resultPanel.current?.scrollIntoView({ block: "start" });
+    if (res)
+      (reportPanel.current || resultPanel.current)?.scrollIntoView({
+        block: "start",
+      });
   }, [res]);
   function coordinates(e) {
     const r = e.currentTarget.getBoundingClientRect();
@@ -617,6 +640,20 @@ function Viewer({ item: s, I, run, busy, user, back }) {
           <Trash2 />
         </button>
       </div>
+      {res && !refining && !tooth && (
+        <div ref={reportPanel}>
+          <StudyReport
+            key={revision}
+            study={s}
+            source={source}
+            save={updateReport}
+            busy={busy || !!(pts.length || marks.length || polygons.length)}
+            edit={viewTracing}
+            outline={startTooth}
+            retry={() => refresh(retry + 1)}
+          />
+        </div>
+      )}
       <div className="grid lg:grid-cols-[minmax(0,1fr)_330px] gap-5">
         <section ref={resultPanel} className="viewer min-w-0">
           {res && (
@@ -740,7 +777,8 @@ function Viewer({ item: s, I, run, busy, user, back }) {
                           />
                           <polyline
                             points={polyline.join(" ")}
-                            stroke="#80ff90"
+                            stroke="#ffde21"
+                            strokeDasharray="6 3"
                             strokeWidth="2.2"
                             vectorEffect="non-scaling-stroke"
                           />
@@ -789,14 +827,14 @@ function Viewer({ item: s, I, run, busy, user, back }) {
                       <polygon
                         points={g.outline.join(" ")}
                         fill="none"
-                        stroke="#ffc000"
+                        stroke="#d5282a"
                         strokeWidth="1.6"
                         vectorEffect="non-scaling-stroke"
                       />
                       {g.segment && (
                         <polyline
                           points={g.segment.join(" ")}
-                          stroke="#ff5cee"
+                          stroke="#145ae2"
                           strokeWidth="3"
                           vectorEffect="non-scaling-stroke"
                           strokeLinecap="round"
@@ -808,7 +846,7 @@ function Viewer({ item: s, I, run, busy, user, back }) {
                           cx={x}
                           cy={y}
                           r={s.w / (150 * z)}
-                          fill="#ff5cee"
+                          fill="#145ae2"
                           stroke="#32122c"
                           strokeWidth="1"
                           vectorEffect="non-scaling-stroke"
@@ -905,7 +943,11 @@ function Viewer({ item: s, I, run, busy, user, back }) {
                       <strong>
                         {g.distance_px == null
                           ? "No trace"
-                          : g.distance_px.toFixed(2) + " px"}
+                          : g.distance_px.toFixed(2) +
+                            " px" +
+                            (g.distance_mm != null
+                              ? " · " + g.distance_mm.toFixed(2) + " mm"
+                              : "")}
                       </strong>
                       {g.status === "overlap" ? " · Projected overlap" : ""}
                       <button
@@ -918,7 +960,7 @@ function Viewer({ item: s, I, run, busy, user, back }) {
                     </div>
                   ))}
                   <small>
-                    Gold tooth outline · Pink gap or overlap point. Check the
+                    Red tooth outline · Blue gap or overlap point. Check the
                     roots and full canal trace. A 2D image cannot confirm nerve
                     contact or true clearance.
                   </small>
@@ -931,8 +973,8 @@ function Viewer({ item: s, I, run, busy, user, back }) {
                       <small>
                         {
                           {
-                            overlay: "Green centerline · Blue canal mask",
-                            path: "Green centerline",
+                            overlay: "Yellow centerline · Green canal mask",
+                            path: "Yellow centerline",
                             regions:
                               "Amber regions show approximate canal locations.",
                             mask: "White pixels show the canal mask.",

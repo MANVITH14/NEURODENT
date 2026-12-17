@@ -10,7 +10,7 @@ Choose the overlay, segmentation mask, skeleton, landmark, path or original laye
 
 ## Correcting a result
 
-After processing, the viewer returns to the fitted X-ray. Green lines show the measured centerlines. Blue shows the mask. Compare Original and Overlay, then inspect both sides at higher zoom. Image left and right describe the screen. Length and mean width refer only to the visible traced segments and are in pixels.
+After processing, the report opens above the fitted X-ray. Yellow dashes show the measured centerlines. Green shows the mask. Compare Original and Overlay, then inspect both sides at higher zoom. Image left and right describe the screen. Length and mean width refer only to the visible traced segments and are in pixels.
 
 Choose Refine trace on a newly measured study. Drag gold points to adjust the simplified mask boundary. Zoom in to separate nearby points. Cancel edits restores the saved analysis. Save corrected tracing recalculates the mask, skeleton, measurements and reports as Manual. Simplification can change pixel measurements even if no points are moved. Download any previous results you wish to keep before saving. Older studies without stored outlines need a new analysis to enable refinement.
 
@@ -42,7 +42,7 @@ flowchart TD
 
 Attention U-Net masks use a configurable closing radius. This can connect short gaps or introduce spurious connections. Manual masks skip closing. Separate components are never forcibly joined across missing anatomy. The graph uses weighted eight-neighbor edges with redundant diagonals suppressed. Junction clusters represent branch points. Tiny fragments under four nodes and components without a four-node main path are excluded from length. Mask area includes all foreground.
 
-Total length includes branch edges. Displayed path length follows the smoothed approximate diameter of each component found by two farthest-node sweeps. Curvature uses spline derivatives, effective radius is reciprocal mean absolute curvature, tortuosity is arc length divided by chord, and orientation is the endpoint angle in image coordinates. A cubic Bézier approximation is exported separately. Width samples are twice the distance to background along the original skeleton trunk. Landmark distances are minimum sampled distances to the smoothed trunk. Review smoothing for deviations outside the mask. The bilateral ratio is shorter over longer length only when two components lie on opposite image halves. Image left does not establish patient left. All dimensions are in projected pixels.
+Total length includes branch edges. Displayed path length follows the smoothed approximate diameter of each component found by two farthest-node sweeps. Curvature uses spline derivatives, effective radius is reciprocal mean absolute curvature, tortuosity is arc length divided by chord, and orientation is the endpoint angle in image coordinates. A cubic Bézier approximation is exported separately. Width samples are twice the distance to background along the original skeleton trunk. Landmark distances are minimum sampled distances to the smoothed trunk. Review smoothing for deviations outside the mask. The bilateral ratio is shorter over longer length only when two components lie on opposite image halves. Image left does not establish patient left. Raw path measurements remain in projected pixels. The report can show calibrated measurements.
 
 ## API
 
@@ -59,15 +59,24 @@ Interactive OpenAPI is at /docs and the specification is at /openapi.json. Send 
 | GET /api/studies | Owned study records including current results |
 | POST /api/studies | Multipart code and file. Limit 25 MiB, 18 megapixels and one frame. |
 | POST /api/studies/{sid}/analyze | Empty JSON object invokes models. For manual analysis send polygons as arrays of x,y pairs and marks as objects with name and xy. |
-| GET /api/studies/{sid}/{name} | original, annotated, overlay, mask, skeleton, path, regions when available, landmarks, pdf, csv, json or manual annotation |
+| GET /api/studies/{sid}/{name} | report (PNG), original, annotated, overlay, mask, skeleton, path, regions when available, landmarks, pdf, csv, json or manual annotation |
 | DELETE /api/studies/{sid} | Delete owned study and associated artifacts |
 
 Errors include 401 for expired sessions, 404 for missing or unowned studies, 409 for a busy analyzer, 413 for oversized files, 422 for invalid inputs, 429 for rate limiting and 503 for missing weights.
 
 ## Lower wisdom tooth to canal distance
 
-After analysis, verify that the canal trace covers the area beneath the roots. Choose **Outline wisdom tooth**. Zoom in, switch to Pan to reposition, then resume drawing. Tap around one lower third molar, including all roots, in perimeter order. Choose **Measure gap**. Repeat for the other side. The gold outline is manual. Pink marks the nearest pair of pixels or a representative overlap point. The trash icon beside each measurement removes that outline. Reanalyzing the canal automatically recalculates saved distances.
+After analysis, verify that the canal trace covers the area beneath the roots. Choose **Outline wisdom tooth**. Zoom in, switch to Pan to reposition, then resume drawing. Tap around one lower third molar, including all roots, in perimeter order. Choose **Measure gap**. Repeat for the other side. The saved outline and box are red. Blue marks the nearest pair of pixels or a representative overlap point. The trash icon beside each measurement removes that outline. Reanalyzing the canal automatically recalculates saved distances.
 
 POST `/api/studies/{sid}/wisdom` with `outline` containing 3–256 distinct [x,y] vertices in original image pixels. The server stores one tooth per image half. To remove one, send `remove` with value `image left` or `image right`. The returned study includes `result.wisdom` with outline, side, status, distance_px and segment. CSV repeats the same image-side gap for each path on that side.
 
 The distance is the minimum Euclidean separation between occupied pixel centers of the filled tooth and same-half canal mask. Shared pixels yield zero. A missing trace prevents a new measurement and returns null on recalculation. Missing or inaccurate canal segments and magnification can distort the result. Image sides describe the screen. OPGs cannot establish true 3D IAN clearance or physical contact. Do not use these research measurements to plan treatment.
+
+
+## Report and calibration
+
+Open **Calibration & import** above the viewer. Use the side markers to identify which patient side appears at the left edge. When unconfirmed, the report only labels image sides. With verified orientation it uses FDI 38 for the patient's lower left third molar and 48 for the lower right. Import an optional matching Supervisely file with Universal 17 and 32 polygons. The browser checks dimensions and extracts just the lower third molar polygons. Matching dimensions alone cannot confirm scan identity. Confirm the exact scan, numbering system and boundaries. The model does not infer tooth identity.
+
+Only enter a known local image calibration in mm per original pixel. The calculation assumes square pixels and a uniform scale. Magnification can vary across a panorama, so measurements remain 2D projections. Leave the field empty to use pixels. Selecting **Generate report** regenerates the sheet, overlay and exports without rerunning inference. The PDF opens with the same sheet as **Report PNG**. Existing studies can use Generate report to upgrade.
+
+POST `/api/studies/{sid}/wisdom` accepts report settings with `orientation` (unknown, left or right), optional `mm_per_px` and optional `imported` list containing up to two outline objects. The JSON field `bilateral` provides per-side measurements. Multiple paths on one side suppress single-path statistics. Area and perimeter use all foreground within that half. Length scales linearly, area quadratically and curvature inversely. The individual path data and detailed PDF appendix retain raw pixels.

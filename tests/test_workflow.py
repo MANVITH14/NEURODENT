@@ -196,6 +196,27 @@ def test_canal_analysis(client):
             )
             assert client.get(url + "/json").json()["wisdom"] == teeth
             assert "same_side_wisdom_to_canal_2d_px" in client.get(url + "/csv").text
+    sheet = client.get(url + "/report")
+    assert cv2.imdecode(np.frombuffer(sheet.content, np.uint8), 1).shape == (
+        1120,
+        1600,
+        3,
+    )
+    settings = dict(
+        orientation="right",
+        mm_per_px=0.2,
+        imported=[{"outline": t["outline"]} for t in teeth],
+    )
+    updated = client.post(url + "/wisdom", json=settings)
+    assert updated.is_success, updated.text
+    report = updated.json()["result"]
+    assert report["bilateral"][0]["label"] == "Patient right"
+    assert report["bilateral"][0]["unit"] == "mm"
+    assert all(t["source"] == "Imported" for t in report["wisdom"])
+    assert (
+        client.post(url + "/wisdom", json=dict(settings, mm_per_px=-1)).status_code
+        == 422
+    )
     if result.get("experimental"):
         outlines = result["outlines"]
         assert len(outlines) == len(result["regions"])
@@ -209,6 +230,7 @@ def test_canal_analysis(client):
         assert revised.is_success
         manual = revised.json()["result"]
         assert len(manual["wisdom"]) == len(teeth)
+        assert manual["mm_per_px"] == 0.2
         assert manual["source"] == "Manual" and manual["outlines"] == outlines
         assert client.get(url + "/json").json()["paths"] == manual["paths"]
         assert client.get(url + "/regions").status_code == 404

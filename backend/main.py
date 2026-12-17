@@ -20,6 +20,7 @@ from utils.image import decode, png, CFG
 from utils.geometry import describe
 from utils.wisdom import projected_gap
 from reports.render import layers, exports
+from reports.overview import metrics
 
 SECRET = os.getenv("JWT_SECRET", secrets.token_hex(48))
 PROD = os.getenv("PRODUCTION") == "1"
@@ -276,7 +277,9 @@ def analyze(data: Analysis, s=Depends(owned), db=Depends(database)):
                 raise HTTPException(
                     503, "Canal analysis is unavailable on this server."
                 )
+            started = time.perf_counter()
             mask, marks, meta = app.state.model(im)
+            meta["inference_seconds"] = round(time.perf_counter() - started, 3)
             if data.marks:
                 if any(
                     m.name not in CFG["labels"]
@@ -344,7 +347,10 @@ def analyze(data: Analysis, s=Depends(owned), db=Depends(database)):
                 "Experimental 2D canal estimate. Boundaries and widths are image-derived. The nerve itself is not visible."
             )
         result["wisdom"] = [
-            projected_gap(mask, item["outline"])
+            dict(
+                projected_gap(mask, item["outline"]),
+                source=item.get("source", "Manual"),
+            )
             for item in (s.result or {}).get("wisdom", [])
         ]
         return save_analysis(db, s, im, mask, sk, result)
@@ -358,12 +364,20 @@ class Tooth(BaseModel):
     outline: list[tuple[int, int]] = Field(min_length=3, max_length=256)
 
 
+class ReportSettings(BaseModel):
+    orientation: Literal["unknown", "left", "right"]
+    mm_per_px: float | None = Field(default=None, gt=0, le=10)
+    imported: list[Tooth] = Field(default_factory=list, max_length=2)
+
+
 class RemoveTooth(BaseModel):
     remove: Literal["image left", "image right"]
 
 
 @app.post("/api/studies/{sid}/wisdom")
-def wisdom(data: Tooth | RemoveTooth, s=Depends(owned), db=Depends(database)):
+def wisdom(
+    data: Tooth | RemoveTooth | ReportSettings, s=Depends(owned), db=Depends(database)
+):
     if not analysis_lock.acquire(False):
         raise HTTPException(409, "Analysis in progress. Retry shortly.")
     try:
@@ -381,14 +395,24 @@ def wisdom(data: Tooth | RemoveTooth, s=Depends(owned), db=Depends(database)):
 
         mask = read("mask")
         teeth = {t["side"]: t for t in s.result.get("wisdom", [])}
-        if isinstance(data, RemoveTooth):
+        settings = {}
+        if isinstance(data, ReportSettings):
+            settings = dict(orientation=data.orientation, mm_per_px=data.mm_per_px)
+            seen = set()
+            for tooth in data.imported:
+                gap = projected_gap(mask, tooth.outline)
+                if gap["side"] in seen:
+                    raise ValueError("Both imported teeth are on the same side.")
+                seen.add(gap["side"])
+                teeth[gap["side"]] = dict(gap, source="Imported")
+        elif isinstance(data, RemoveTooth):
             teeth.pop(data.remove, None)
         else:
             gap = projected_gap(mask, data.outline)
             if gap["status"] == "no_trace":
                 raise ValueError("No canal trace on this image side. Trace it first.")
             teeth[gap["side"]] = gap
-        result = dict(s.result, wisdom=list(teeth.values()))
+        result = dict(s.result, wisdom=list(teeth.values()), **settings)
         return save_analysis(db, s, read("original"), mask, read("skeleton"), result)
     except ValueError as e:
         raise HTTPException(422, str(e))
@@ -397,6 +421,21 @@ def wisdom(data: Tooth | RemoveTooth, s=Depends(owned), db=Depends(database)):
 
 
 def save_analysis(db, s, im, mask, sk, result):
+    for key in ("orientation", "mm_per_px"):
+        result.setdefault(key, (s.result or {}).get(key))
+    result["report_version"] = 1
+    result["bilateral"] = metrics(result, mask)
+    result["wisdom"] = [
+        dict(
+            g,
+            distance_mm=(
+                round(g["distance_px"] * result["mm_per_px"], 4)
+                if result.get("mm_per_px") and g["distance_px"] is not None
+                else None
+            ),
+        )
+        for g in result.get("wisdom", [])
+    ]
     imgs = layers(im, mask, sk, result)
     files = exports(im, imgs, result, s.code, s.date)
     files.update(imgs)

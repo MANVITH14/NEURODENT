@@ -3,6 +3,7 @@ import cv2, numpy as np
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen.canvas import Canvas
 from utils.image import png
+from reports.overview import draw_teeth, overview
 
 
 def layers(im: np.ndarray, mask: np.ndarray, sk: np.ndarray, r: dict) -> dict:
@@ -15,20 +16,11 @@ def layers(im: np.ndarray, mask: np.ndarray, sk: np.ndarray, r: dict) -> dict:
     canvas.fill(0)
     draw_paths(canvas, r, w)
     result["path"] = png(canvas)
-    canvas[mask > 0] = (255, 130, 12, 140)
+    canvas.fill(0)
+    canvas[mask > 0] = (66, 185, 9, 137)
     draw_paths(canvas, r, w)
     draw_marks(canvas, r, w)
-    for item in r.get("wisdom", []):
-        width = max(2, w // 550)
-        cv2.polylines(
-            canvas, [np.int32(item["outline"])], True, (0, 192, 255, 255), width
-        )
-        if item["segment"]:
-            a, b = map(tuple, item["segment"])
-            color = (238, 92, 255, 255)
-            cv2.line(canvas, a, b, color, width)
-            for point in (a, b):
-                cv2.circle(canvas, point, width * 2, color, -1)
+    draw_teeth(canvas, r)
     result["overlay"] = png(canvas)
     if r.get("regions"):
         canvas.fill(0)
@@ -57,13 +49,16 @@ def draw_marks(marks: np.ndarray, r: dict, w: int) -> None:
 
 def draw_paths(paths: np.ndarray, r: dict, w: int) -> None:
     for path in r["paths"]:
-        cv2.polylines(
-            paths,
-            [np.int32(path["polyline"])],
-            False,
-            (0, 255, 140, 255),
-            max(2, w // 550),
-        )
+        points = np.int32(path["polyline"])
+        step = max(4, w // 112)
+        for i in range(0, len(points), step):
+            cv2.polylines(
+                paths,
+                [points[i : i + max(3, step * 2 // 3)]],
+                False,
+                (21, 221, 255, 255),
+                max(2, w // 520),
+            )
 
 
 def composite(im: np.ndarray, data: bytes) -> np.ndarray:
@@ -96,6 +91,8 @@ def exports(im: np.ndarray, imgs: dict, r: dict, code: str, date: str) -> dict:
             "warning",
             "same_side_wisdom_to_canal_2d_px",
             "wisdom_projection_status",
+            "user_mm_per_px",
+            "projected_gap_mm",
         ]
     )
     for i, p in enumerate(r["paths"], 1):
@@ -110,6 +107,8 @@ def exports(im: np.ndarray, imgs: dict, r: dict, code: str, date: str) -> dict:
                 r.get("warning", ""),
                 gaps.get(p["side"], {}).get("distance_px"),
                 gaps.get(p["side"], {}).get("status"),
+                r.get("mm_per_px"),
+                gaps.get(p["side"], {}).get("distance_mm"),
             ]
         )
     stream = io.BytesIO()
@@ -133,15 +132,19 @@ def exports(im: np.ndarray, imgs: dict, r: dict, code: str, date: str) -> dict:
             True,
         )
 
+    annotated = png(composite(im, imgs["overlay"]))
+    sheet = overview(im, annotated, imgs, r, code, date)
+    doc.setPageSize((960, 672))
+    doc.drawImage(ImageReader(io.BytesIO(sheet)), 0, 0, 960, 672)
+    doc.showPage()
+    doc.setPageSize((595, 842))
     header("Panoramic canal analysis")
-    originals = {}
     for i, name in enumerate(
         [
             "original",
             "regions" if r.get("regions") else "landmarks",
             "mask",
             "path",
-            "overlay",
         ]
     ):
         if name == "original":
@@ -150,8 +153,6 @@ def exports(im: np.ndarray, imgs: dict, r: dict, code: str, date: str) -> dict:
             image = cv2.imdecode(np.frombuffer(imgs[name], np.uint8), 0)
         else:
             image = composite(im, imgs[name])
-        if name == "overlay":
-            originals[name] = png(image)
         if i < 4:
             scale = min(1, 1100 / im.shape[1])
             data = png(
@@ -220,7 +221,7 @@ def exports(im: np.ndarray, imgs: dict, r: dict, code: str, date: str) -> dict:
     doc.showPage()
     if gaps:
         header("Lower wisdom teeth and mandibular canal")
-        preview = cv2.imdecode(np.frombuffer(originals["overlay"], np.uint8), 1)
+        preview = cv2.imdecode(np.frombuffer(annotated, np.uint8), 1)
         scale = min(1, 1500 / im.shape[1])
         preview = cv2.resize(
             preview, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA
@@ -235,7 +236,7 @@ def exports(im: np.ndarray, imgs: dict, r: dict, code: str, date: str) -> dict:
         )
         line(
             395,
-            "Gold   Manual tooth outline       Pink   Shortest projected gap or overlap point",
+            "Red   Tooth outline       Blue   Shortest projected gap or overlap point",
             10,
         )
         for i, (side, item) in enumerate(sorted(gaps.items())):
@@ -283,5 +284,6 @@ def exports(im: np.ndarray, imgs: dict, r: dict, code: str, date: str) -> dict:
         pdf=stream.getvalue(),
         csv=csvfile.getvalue().encode(),
         json=json.dumps(dict(patient_code=code, date=date, **r)).encode(),
-        annotated=originals["overlay"],
+        annotated=annotated,
+        report=sheet,
     )

@@ -1,0 +1,111 @@
+.study-sheet {
+  margin-bottom: 22px;
+  scroll-margin-top: 8px;
+}
+.sheet-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px 20px;
+  flex-wrap: wrap;
+  background: var(--card);
+  border: 1px solid var(--line);
+  padding: 14px 16px;
+  border-radius: 12px 12px 0 0;
+}
+.sheet-actions a:first-of-type {
+  margin-left: auto;
+}
+.sheet-form {
+  padding: 18px;
+  background: var(--card);
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  align-items: end;
+}
+.sheet-form small,
+.sheet-form p {
+  grid-column: 1/-1;
+}
+.sheet-form label {
+  margin: 0;
+  font-size: 13px;
+  min-width: 0;
+}
+.sheet-form .input,
+.sheet-form .primary {
+  margin: 6px 0 0;
+  min-width: 0;
+  height: 45px;
+  font-size: 13px;
+  padding: 10px;
+}
+.sheet-form input::file-selector-button {
+  color: var(--blue);
+  margin-right: 6px;
+  font-weight: 600;
+}
+.sheet-full img {
+  width: 100%;
+  height: auto;
+  border-radius: 0 0 10px 10px;
+}
+.sheet-full:hover,
+.sheet-mobile a:hover {
+  opacity: 1;
+}
+.sheet-mobile {
+  display: none;
+}
+@media (max-width: 900px) {
+  .sheet-full {
+    display: none;
+  }
+  .sheet-mobile {
+    display: grid;
+    gap: 8px;
+    padding: 7px;
+    background: #edf2f8;
+    color: #122445;
+  }
+  .sheet-mobile a {
+    display: block;
+    position: relative;
+    overflow: hidden;
+  }
+  .sheet-mobile img {
+    position: absolute;
+    max-width: none;
+    height: auto;
+  }
+  .sheet-banner,
+  .sheet-mobile caption {
+    padding: 12px;
+    background: #071937;
+    color: white;
+    overflow-wrap: anywhere;
+  }
+  .sheet-banner b {
+    font-size: 19px;
+  }
+  .sheet-actions {
+    font-size: 12px;
+    gap: 14px;
+  }
+  .sheet-actions a:first-of-type {
+    margin-left: 0;
+  }
+  .sheet-mobile table {
+    width: 100%;
+    font-size: 12px;
+    text-align: left;
+    background: white;
+  }
+  .sheet-mobile th,
+  .sheet-mobile td {
+    padding: 8px 4px;
+  }
+  .sheet-mobile tr:nth-child(even) {
+    background: #f2f6fc;
+  }
+}
